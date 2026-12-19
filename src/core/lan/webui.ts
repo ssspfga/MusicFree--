@@ -13,7 +13,7 @@ export const LAN_WEBUI_HTML: string = `<!DOCTYPE html>
 <style>
 *{box-sizing:border-box}
 html,body{margin:0;padding:0}
-body{background:#0f1218;color:#e8ecf3;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent}
+body{background:#0f1218;color:#e8ecf3;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%;touch-action:manipulation}
 header{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;padding:12px 16px;background:rgba(15,18,24,.92);border-bottom:1px solid #1f2633;backdrop-filter:blur(8px)}
 .brand{font-weight:700;font-size:17px}
 .conn{font-size:12px;color:#8b96a8}
@@ -48,11 +48,14 @@ input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;bac
 .tabs button.on{background:#233049;color:#fff;border-color:#35507f}
 .tab{display:none}
 .tab.on{display:block}
-.searchbar,.install{display:flex;gap:8px;margin-bottom:8px}
-select,input[type=search],input[type=text]{height:40px;border-radius:10px;border:1px solid #2b3446;background:#121822;color:#e8ecf3;padding:0 10px;font-size:14px;min-width:0}
-select{max-width:34%}
-input[type=search],input[type=text]{flex:1}
-.searchbar button,.install button{height:40px;padding:0 14px;border-radius:10px;border:0;background:#2b4f9e;color:#fff;font-size:14px;cursor:pointer;flex:0 0 auto}
+.searchbar{display:flex;flex-direction:column;gap:8px;margin-bottom:8px}
+.searchrow{display:flex;gap:8px}
+.searchrow select{flex:1;min-width:0}
+.install{display:flex;gap:8px;margin-bottom:8px}
+select,input[type=text],input[type=search]{height:40px;border-radius:10px;border:1px solid #2b3446;background:#121822;color:#e8ecf3;padding:0 10px;font-size:16px;min-width:0;-webkit-appearance:none;appearance:none;user-select:text;-webkit-user-select:text}
+input[type=text],input[type=search]{flex:1;cursor:text}
+.searchbar input[type=text]{width:100%;flex:none;height:44px}
+.searchbar button,.searchrow button,.install button{height:40px;padding:0 14px;border-radius:10px;border:0;background:#2b4f9e;color:#fff;font-size:14px;cursor:pointer;flex:0 0 auto}
 .msg{font-size:12px;color:#8b96a8;min-height:16px}
 .list{margin-top:6px;display:flex;flex-direction:column;gap:2px}
 .row{display:flex;align-items:center;gap:10px;padding:8px 6px;border-radius:10px;cursor:pointer}
@@ -125,9 +128,11 @@ input[type=search],input[type=text]{flex:1}
 
   <section id="tab-search" class="tab on">
     <div class="searchbar">
-      <select id="pluginSel"><option value="*">全部插件</option></select>
-      <input id="q" type="search" placeholder="歌名 / 歌手" enterkeyhint="search" autocomplete="off">
-      <button id="btnSearch">搜索</button>
+      <input id="q" type="text" inputmode="search" enterkeyhint="search" placeholder="歌名 / 歌手" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <div class="searchrow">
+        <select id="pluginSel"><option value="*">全部插件</option></select>
+        <button id="btnSearch">搜索</button>
+      </div>
     </div>
     <div id="searchMsg" class="msg"></div>
     <div id="results" class="list"></div>
@@ -712,7 +717,6 @@ input[type=search],input[type=text]{flex:1}
   // ---------- 启动 ----------
   poll();
   loadPlugins();
-  $('q').focus && null;
 })();
 </script>
 </body>
