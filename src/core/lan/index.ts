@@ -490,11 +490,15 @@ export class Lan {
                 .map(k => this.#itemOfKey(k))
                 .filter((v): v is MusicItem => v !== undefined);
         }
-        await this.#player.replaceQueueAndPlay(
-            item,
-            queue && queue.length > 0 ? queue : [item],
-        );
-        return ok({ playing: slimOf(item) });
+        if (queue && queue.length > 0) {
+            // 给了队列（歌单内点歌）：整张列表替掉队列并从该曲起播
+            await this.#player.replaceQueueAndPlay(item, queue);
+            return ok({ playing: slimOf(item), replaced: true });
+        }
+        // 不给队列（搜索结果点歌 / 队列内点歌）：只播这一首——不在队列则插入队列再播，
+        // 原有队列其余歌曲不动（play 语义：不替掉队列）
+        await this.#player.play(item);
+        return ok({ playing: slimOf(item), replaced: false });
     }
 
     async #seekFromBody(body: Record<string, unknown>): Promise<LanHttpResponse> {

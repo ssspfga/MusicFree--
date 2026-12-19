@@ -436,9 +436,8 @@ input[type=text],input[type=search]{flex:1;cursor:text}
     var g = parseInt(row.getAttribute('data-g'), 10), i = parseInt(row.getAttribute('data-i'), 10);
     var grp = searchGroups[g];
     if (!grp) return;
-    var keys = [];
-    for (var k = 0; k < grp.items.length; k++) keys.push(grp.items[k].key);
-    act('/api/play', { key: grp.items[i].key, queue: keys }, '播放：' + grp.items[i].title);
+    // 点搜索结果：只播这一首（不在队列里就插入队列），不用搜索结果替掉现有播放队列
+    act('/api/play', { key: grp.items[i].key }, '播放：' + grp.items[i].title);
   });
 
   // ---------- 队列 ----------
