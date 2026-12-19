@@ -3,10 +3,12 @@ import { Linking } from 'react-native';
 
 import { showToast } from '@/components/overlay';
 import { appUpdate, type AppRelease } from '@/core/appUpdate';
+import { lanUpdate } from '@/core/lanUpdate';
 import { t } from '@/i18n';
 import { useEffectLinkImport } from '@/widgets/hooks/useEffectLinkImport';
 import { showActionSheetPanel } from '@/widgets/overlays/ActionSheetPanel';
 import { showAppUpdateDialog } from '@/widgets/overlays/AppUpdateDialog';
+import { promptLanUpdate } from '@/widgets/overlays/lanUpdateFlow';
 
 async function showAvailableUpdate(release: AppRelease): Promise<void> {
     const openDownload = (url: string) => {
@@ -60,6 +62,15 @@ export function DeferredInit() {
             .catch(() => {
                 // 自动检查与展示失败静默；不影响用户继续使用 App
             });
+    }, []);
+
+    useEffect(() => {
+        // 局域网遥控分支：自建升级通道（NAS：/share/Web/crm/musicfree/）
+        // 启动后检查一次（24h 节流），有新版本且未被跳过则弹升级弹窗；失败静默
+        lanUpdate
+            .autoCheck()
+            .then(release => (release ? promptLanUpdate(release) : undefined))
+            .catch(() => undefined);
     }, []);
 
     return null;

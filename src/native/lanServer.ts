@@ -93,6 +93,19 @@ export const lanServer = {
             requireNative().setKeepAlive(enabled);
         }
     },
+    /** 下载升级 APK 并返回本地路径（sha256 非空时校验） */
+    downloadUpdate: (url: string, fileName: string, sha256: string): Promise<string> =>
+        supported
+            ? requireNative().downloadUpdate(url, fileName, sha256)
+            : Promise.reject(new Error('unsupported')),
+    /** 是否已允许安装未知应用 */
+    canInstallApk: (): Promise<boolean> =>
+        supported ? requireNative().canInstallApk() : Promise.resolve(false),
+    /** 调起系统安装器（覆盖安装）；未授权时拒绝 E_NEED_PERMISSION 并打开授权页 */
+    installApk: (path: string): Promise<void> =>
+        supported
+            ? requireNative().installApk(path)
+            : Promise.reject(new Error('unsupported')),
     onRequest: (cb: (request: LanHttpRequest) => void): Unsubscribe => {
         if (!supported) {
             return () => {};

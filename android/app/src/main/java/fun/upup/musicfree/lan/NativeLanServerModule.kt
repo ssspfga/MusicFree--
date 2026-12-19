@@ -1,15 +1,27 @@
 package `fun`.upup.musicfree.lan
 
 import android.content.Context
+import android.content.Intent
 import android.media.AudioManager
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.module.annotations.ReactModule
 import `fun`.upup.musicfree.specs.NativeLanServerSpec
 import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import java.net.HttpURLConnection
 import java.net.Inet4Address
 import java.net.NetworkInterface
+import java.net.URL
+import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -137,6 +149,137 @@ class NativeLanServerModule(reactContext: ReactApplicationContext) : NativeLanSe
 
     private fun audioManager(): AudioManager =
         reactApplicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+    /** 下载升级 APK：跟随重定向，边下边算 SHA-256，先写 .part 再改名；返回本地绝对路径 */
+    override fun downloadUpdate(url: String, fileName: String, sha256: String, promise: Promise) {
+        Thread {
+            try {
+                val dir = apkDir()
+                if (!dir.exists() && !dir.mkdirs()) throw IOException("无法创建下载目录")
+                val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_").ifEmpty { "musicfree-lan.apk" }
+                val target = File(dir, safeName)
+                val tmp = File(dir, safeName + ".part")
+                if (tmp.exists()) tmp.delete()
+                val digest = MessageDigest.getInstance("SHA-256")
+                val (conn, input) = openWithRedirects(url)
+                try {
+                    tmp.outputStream().use { out ->
+                        input.use { ins ->
+                            val buf = ByteArray(64 * 1024)
+                            while (true) {
+                                val n = ins.read(buf)
+                                if (n < 0) break
+                                out.write(buf, 0, n)
+                                digest.update(buf, 0, n)
+                            }
+                        }
+                    }
+                } finally {
+                    try {
+                        conn.disconnect()
+                    } catch (_: Exception) {
+                    }
+                }
+                val actual = digest.digest().joinToString("") { b -> "%02x".format(b) }
+                if (sha256.isNotEmpty() && !actual.equals(sha256, ignoreCase = true)) {
+                    tmp.delete()
+                    promise.reject("E_HASH", "安装包校验失败（sha256 不一致）")
+                    return@Thread
+                }
+                if (target.exists()) target.delete()
+                if (!tmp.renameTo(target)) throw IOException("重命名安装包失败")
+                promise.resolve(target.absolutePath)
+            } catch (e: Exception) {
+                promise.reject("E_DOWNLOAD", e.message ?: "下载失败", e)
+            }
+        }.start()
+    }
+
+    /** 是否已允许「安装未知应用」（Android 8+ 需用户在系统设置里授权） */
+    override fun canInstallApk(promise: Promise) {
+        try {
+            val ok = Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
+                reactApplicationContext.packageManager.canRequestPackageInstalls()
+            promise.resolve(ok)
+        } catch (e: Exception) {
+            promise.reject("E_INSTALL", e.message ?: "无法读取安装权限", e)
+        }
+    }
+
+    /** 用系统安装器安装 APK（同签名 → 覆盖安装）；未授权时打开授权页并拒绝 E_NEED_PERMISSION */
+    override fun installApk(path: String, promise: Promise) {
+        try {
+            val ctx = reactApplicationContext
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                !ctx.packageManager.canRequestPackageInstalls()
+            ) {
+                try {
+                    val settings = Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + ctx.packageName),
+                    )
+                    settings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    ctx.startActivity(settings)
+                } catch (_: Exception) {
+                }
+                promise.reject("E_NEED_PERMISSION", "需要允许「安装未知应用」")
+                return
+            }
+            val file = File(path)
+            if (!file.exists()) {
+                promise.reject("E_INSTALL", "安装包不存在")
+                return
+            }
+            val uri = FileProvider.getUriForFile(ctx, ctx.packageName + ".lanfileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(intent)
+            promise.resolve(null)
+        } catch (e: Exception) {
+            promise.reject("E_INSTALL", e.message ?: "调起安装失败", e)
+        }
+    }
+
+    /** 升级包存放目录：外部 files/Download（FileProvider 已导出）；外部存储不可用时退内部 files/lan_apk */
+    private fun apkDir(): File {
+        val ctx = reactApplicationContext
+        return ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: File(ctx.filesDir, "lan_apk")
+    }
+
+    /** 打开下载连接，手动跟随 3xx 重定向（含 http↔https 跳转）；返回连接与响应流 */
+    private fun openWithRedirects(rawUrl: String): Pair<HttpURLConnection, InputStream> {
+        var current = URL(rawUrl)
+        for (hop in 0 until 5) {
+            val conn = current.openConnection() as HttpURLConnection
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 60_000
+            conn.instanceFollowRedirects = false
+            conn.setRequestProperty("User-Agent", "MusicFree-Lan")
+            val code = conn.responseCode
+            if (code == 200) {
+                val stream = conn.inputStream ?: throw IOException("empty response")
+                return conn to stream
+            }
+            if (code in 300..399) {
+                val loc = conn.getHeaderField("Location")
+                try {
+                    conn.disconnect()
+                } catch (_: Exception) {
+                }
+                if (loc.isNullOrEmpty()) throw IOException("HTTP $code 重定向缺少地址")
+                current = URL(current, loc)
+                continue
+            }
+            try {
+                conn.disconnect()
+            } catch (_: Exception) {
+            }
+            throw IOException("HTTP $code")
+        }
+        throw IOException("重定向次数过多")
+    }
 
     override fun invalidate() {
         stopServer()

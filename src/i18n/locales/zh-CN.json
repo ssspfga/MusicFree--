@@ -1768,7 +1768,17 @@
             "noAddress": "未获取到局域网地址：请先连上 Wi-Fi",
             "failed": "服务未启动：{error}",
             "autoStart": "开机自动启动",
-            "autoStartHint": "手机重启后自动在后台拉起遥控台（不弹界面）。需在系统设置里给本应用「自启动」权限；不播歌时通知栏会常驻一条「局域网遥控台」保活通知，可在本应用通知设置里管理。"
+            "autoStartHint": "手机重启后自动在后台拉起遥控台（不弹界面）。需在系统设置里给本应用「自启动」权限；不播歌时通知栏会常驻一条「局域网遥控台」保活通知，可在本应用通知设置里管理。",
+            "checkUpdate": "检查升级",
+            "checkUpdateHint": "从家里 NAS（192.168.31.88/crm/musicfree）下载新版本并覆盖安装",
+            "currentVersion": "v{version}",
+            "checking": "正在检查更新…",
+            "upToDate": "已是最新版本 v{version}",
+            "checkFailed": "检查更新失败：{error}",
+            "downloading": "正在下载更新 v{version}，请稍候…",
+            "installStarted": "下载完成，已调起系统安装，请按提示完成覆盖安装",
+            "updateFailed": "更新失败：{error}",
+            "needPermission": "请先允许「安装未知应用」，已为你打开系统设置，授权后再次点「检查升级」"
         },
         "playlist": {
             "section": "歌单与历史",

@@ -1909,7 +1909,17 @@
             "noAddress": "No LAN address found: connect to Wi-Fi first",
             "failed": "Server not running: {error}",
             "autoStart": "Start on boot",
-            "autoStartHint": "Starts the remote panel in the background after the phone reboots (no UI shown). Requires the system “Autostart” permission for this app. When idle, an ongoing “LAN remote” notification keeps the service alive; manage it in the app's notification settings."
+            "autoStartHint": "Starts the remote panel in the background after the phone reboots (no UI shown). Requires the system “Autostart” permission for this app. When idle, an ongoing “LAN remote” notification keeps the service alive; manage it in the app's notification settings.",
+            "checkUpdate": "Check for updates",
+            "checkUpdateHint": "Download a new version from the home NAS (192.168.31.88/crm/musicfree) and install it over the current one",
+            "currentVersion": "v{version}",
+            "checking": "Checking for updates…",
+            "upToDate": "Already on the latest version v{version}",
+            "checkFailed": "Update check failed: {error}",
+            "downloading": "Downloading update v{version}…",
+            "installStarted": "Download complete, system installer opened — confirm to install over the current version",
+            "updateFailed": "Update failed: {error}",
+            "needPermission": "Please allow “Install unknown apps” (system settings opened), then tap Check for updates again"
         },
         "playlist": {
             "section": "Playlists & history",

@@ -3,8 +3,10 @@ import { useEffect, useState } from 'react';
 import { showToast } from '@/components/overlay';
 import { Section } from '@/components/ui/Section';
 import { lan } from '@/core/lan';
+import { appVersion } from '@/infra/device';
 import { useT } from '@/i18n';
 import { copyText } from '@/infra/clipboard';
+import { checkLanUpdateManually } from '@/widgets/overlays/lanUpdateFlow';
 
 import { ActionRow, SwitchRow } from './SettingRows';
 
@@ -36,6 +38,14 @@ export function LanSection(): ReactElement | null {
                 configKey="lan.autoStart"
                 label={t('settings.lan.autoStart')}
                 description={t('settings.lan.autoStartHint')}
+            />
+            <ActionRow
+                label={t('settings.lan.checkUpdate')}
+                description={t('settings.lan.checkUpdateHint')}
+                value={t('settings.lan.currentVersion', { version: appVersion })}
+                onPress={() => {
+                    checkLanUpdateManually().catch(() => undefined);
+                }}
             />
             {status.urls.map(url => (
                 <ActionRow

@@ -49,6 +49,12 @@ export interface Spec extends TurboModule {
     setBootAutoStart(enabled: boolean): void;
     /** 启动 / 停止保活前台服务（通知栏常驻，避免空闲时进程被系统回收）；后台被拦截时静默失败 */
     setKeepAlive(enabled: boolean): void;
+    /** 下载升级 APK 到 App 专属目录（外部 files/Download）；sha256 非空时校验完整性；返回本地绝对路径 */
+    downloadUpdate(url: string, fileName: string, sha256: string): Promise<string>;
+    /** 是否已允许「安装未知应用」（Android 8+；低版本恒 true） */
+    canInstallApk(): Promise<boolean>;
+    /** 用系统安装器安装指定路径 APK（同签名 → 覆盖安装）；未授权时拒绝 E_NEED_PERMISSION 并打开授权页 */
+    installApk(path: string): Promise<void>;
     /** 收到请求；JS 必须在超时（原生 20 秒）前 respond */
     readonly onRequest: CodegenTypes.EventEmitter<LanHttpRequestEvent>;
 }

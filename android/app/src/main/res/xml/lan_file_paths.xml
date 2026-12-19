@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 局域网遥控分支：升级 APK 的 FileProvider 目录（应用专属，不需要存储权限） -->
+<paths>
+    <external-files-path name="lan_downloads" path="Download/" />
+    <files-path name="lan_files" path="lan_apk/" />
+</paths>

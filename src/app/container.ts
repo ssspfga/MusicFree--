@@ -13,6 +13,7 @@ import { ErrorLog, provideErrorLog } from '@/core/errorLog';
 import { FloatingLyric, provideFloatingLyric } from '@/core/floatingLyric';
 import { History, provideHistory } from '@/core/history';
 import { Lan, provideLan } from '@/core/lan';
+import { LanUpdate, provideLanUpdate } from '@/core/lanUpdate';
 import { LocalMusic, provideLocalMusic } from '@/core/localMusic';
 import { Lyric, provideLyric } from '@/core/lyric';
 import { MediaLibrary, provideMediaLibrary } from '@/core/mediaLibrary';
@@ -139,4 +140,7 @@ export function assembleContainer(): void {
 
     // —— 更新检查：无依赖，只取远端清单与本机版本比对 ——
     provideAppUpdate(new AppUpdate());
+
+    // —— 应用内升级（分支版）：清单与 APK 放家里 NAS；无依赖，只做检查 + 交原生下载安装 ——
+    provideLanUpdate(new LanUpdate());
 }

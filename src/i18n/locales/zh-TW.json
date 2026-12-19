@@ -1768,7 +1768,17 @@
             "noAddress": "未取得區域網路位址：請先連上 Wi-Fi",
             "failed": "服務未啟動：{error}",
             "autoStart": "開機自動啟動",
-            "autoStartHint": "手機重開機後自動在背景拉起遙控台（不彈介面）。需在系統設定裡給本應用「自啟動」權限；不播歌時通知列會常駐一條「區域網路遙控台」保活通知，可在本應用通知設定裡管理。"
+            "autoStartHint": "手機重開機後自動在背景拉起遙控台（不彈介面）。需在系統設定裡給本應用「自啟動」權限；不播歌時通知列會常駐一條「區域網路遙控台」保活通知，可在本應用通知設定裡管理。",
+            "checkUpdate": "檢查升級",
+            "checkUpdateHint": "從家裡 NAS（192.168.31.88/crm/musicfree）下載新版本並覆蓋安裝",
+            "currentVersion": "v{version}",
+            "checking": "正在檢查更新…",
+            "upToDate": "已是最新版本 v{version}",
+            "checkFailed": "檢查更新失敗：{error}",
+            "downloading": "正在下載更新 v{version}，請稍候…",
+            "installStarted": "下載完成，已調起系統安裝，請按提示完成覆蓋安裝",
+            "updateFailed": "更新失敗：{error}",
+            "needPermission": "請先允許「安裝未知應用」，已為你開啟系統設定，授權後再次點「檢查升級」"
         },
         "playlist": {
             "section": "歌單與歷史",

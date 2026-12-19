@@ -15,6 +15,8 @@
     <!-- 局域网遥控分支：开机自启（接收 BOOT_COMPLETED）+ 保活前台服务（specialUse） -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- 局域网遥控分支：应用内下载升级包后调起系统安装器覆盖安装 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- 浏览准入要核对车机端的签名与系统属性，须能看到这些包 -->
     <queries>
@@ -215,5 +217,15 @@
           <action android:name="android.intent.action.QUICKBOOT_POWERON" />
         </intent-filter>
       </receiver>
+      <!-- 局域网遥控分支：升级 APK 的 FileProvider（应用专属下载目录，无需存储权限） -->
+      <provider
+        android:name="androidx.core.content.FileProvider"
+        android:authorities="${applicationId}.lanfileprovider"
+        android:exported="false"
+        android:grantUriPermissions="true">
+        <meta-data
+          android:name="android.support.FILE_PROVIDER_PATHS"
+          android:resource="@xml/lan_file_paths" />
+      </provider>
     </application>
 </manifest>
