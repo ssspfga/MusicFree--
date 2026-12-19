@@ -128,7 +128,8 @@ android {
 
     namespace "fun.upup.musicfree"
     defaultConfig {
-        applicationId "fun.upup.musicfree"
+        // 局域网遥控分支用独立包名：可与官方版共存安装（数据目录也独立）
+        applicationId "fun.upup.musicfree.lan"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode appVersionCode

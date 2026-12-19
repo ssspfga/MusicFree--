@@ -162,6 +162,14 @@ export interface ConfigSchema {
     'webdav.url': string;
     'webdav.username': string;
     'webdav.password': string;
+
+    // —— 局域网遥控台（Android：分支版内置的 HTTP 服务 + 网页遥控台）——
+    /** 启动时开启局域网遥控台 HTTP 服务（默认开） */
+    'lan.enabled': boolean;
+    /** 遥控台端口（1024–65535）；改后由 core/lan 自动重启服务 */
+    'lan.port': number;
+    /** 访问口令；空串 = 不校验（仅限局域网） */
+    'lan.token': string;
 }
 
 export type ConfigKey = keyof ConfigSchema;
@@ -242,6 +250,9 @@ export const configDefaults: Partial<ConfigSchema> = {
     // 睡眠场景里几分钟误差无代价、被切醒有，故默认不中断歌曲
     // lastCustomMinutes 不列默认 → 未用过自定义时读回 undefined，面板不显示「上次」
     'sleepTimer.waitForCurrentEnd': true,
+    'lan.enabled': true,
+    'lan.port': 8765,
+    'lan.token': '',
 };
 
 /** 音效的 10 段图形均衡曲线：10 个有限数（值域由 core/audioEffect 读回时夹紧） */
@@ -365,6 +376,9 @@ export const configRules = {
     'webdav.url': isNonEmptyString,
     'webdav.username': isString,
     'webdav.password': isString,
+    'lan.enabled': isBoolean,
+    'lan.port': integerInRange(1024, 65535),
+    'lan.token': isString,
 } satisfies {
     [K in ConfigKey]: (value: unknown) => value is ConfigSchema[K];
 };

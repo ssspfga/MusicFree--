@@ -1,0 +1,102 @@
+name: Build LAN Fork APK
+run-name: 构建局域网遥控版 APK（${{ github.ref_name }}）
+
+# 局域网遥控分支专用：只出 arm64-v8a release 包，用仓库自带 debug.keystore 签名（自用旁载）
+# 产物同时上传 Artifact 并覆盖发布到 lan-latest Release 的 musicfree-lan.apk
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - chatbox/lan-remote
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-lan-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-lan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          # 拉取 cpp/taglib-engine/third_party/taglib 及其嵌套子模块
+          submodules: recursive
+
+      - name: Prepare signing config (debug keystore)
+        run: |
+          set -euo pipefail
+          {
+            echo 'RELEASE_STORE_FILE=debug.keystore'
+            echo 'RELEASE_STORE_PASSWORD=android'
+            echo 'RELEASE_KEY_ALIAS=androiddebugkey'
+            echo 'RELEASE_KEY_PASSWORD=android'
+          } > android/keystore.properties
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK components
+        env:
+          NDK_VERSION: '27.1.12297006'
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-37.0" \
+            "build-tools;37.0.0" \
+            "ndk;${NDK_VERSION}" \
+            "cmake;3.31.6"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.4.1'
+
+      - name: Install JS dependencies
+        run: npm ci
+
+      - name: Build release APK (arm64-v8a)
+        working-directory: android
+        run: gradle assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
+
+      - name: Collect APK
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          src=$(ls android/app/build/outputs/apk/release/*.apk | head -n 1)
+          cp "$src" dist/musicfree-lan.apk
+          ls -lh dist
+
+      # artifact 配额满时可能失败：不挡后面的 Release 上传
+      - name: Upload artifact
+        continue-on-error: true
+        uses: actions/upload-artifact@v5
+        with:
+          name: musicfree-lan-apk
+          path: dist/musicfree-lan.apk
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Publish release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release view lan-latest >/dev/null 2>&1 || gh release create lan-latest \
+            --title "MusicFree 遥控版（局域网遥控分支，自动构建）" \
+            --notes "局域网遥控分支自动构建，最新 APK 见下方 Assets：musicfree-lan.apk（arm64-v8a，debug.keystore 签名）。"
+          gh release upload lan-latest dist/musicfree-lan.apk --clobber

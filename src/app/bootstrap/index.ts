@@ -8,6 +8,7 @@ import { audioEffect } from '@/core/audioEffect';
 import { download, downloadFileNameOf } from '@/core/download';
 import { floatingLyric } from '@/core/floatingLyric';
 import { history } from '@/core/history';
+import { lan } from '@/core/lan';
 import { localMusic, migrateLegacyDownloads } from '@/core/localMusic';
 import { lyric } from '@/core/lyric';
 import { mediaLibrary } from '@/core/mediaLibrary';
@@ -91,6 +92,12 @@ export async function bootstrap(): Promise<void> {
         // player setup 失败不阻塞启动；会话恢复失败时保持空播放态
     }
     activateDeepLinkHandling();
+    try {
+        // 局域网遥控台（分支版）：插件与播放器就绪后再起 HTTP 服务，失败不阻塞启动；Android-only，内部按平台守卫
+        await lan.start();
+    } catch {
+        // 启动失败（如原生模块缺失）：不拖垮后续启动步骤
+    }
     // 音效：原生音效链挂在播放引擎上（player.setup 内建），故放其后；迁移旧均衡器配置 + 把持久选择同步给原生
     // 不 await：读回选择是同步的，包索引与引擎探测在后台完成，不拖后面的歌词等模块
     audioEffect.setup().catch(() => {

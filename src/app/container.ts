@@ -12,6 +12,7 @@ import { Download, provideDownload } from '@/core/download';
 import { ErrorLog, provideErrorLog } from '@/core/errorLog';
 import { FloatingLyric, provideFloatingLyric } from '@/core/floatingLyric';
 import { History, provideHistory } from '@/core/history';
+import { Lan, provideLan } from '@/core/lan';
 import { LocalMusic, provideLocalMusic } from '@/core/localMusic';
 import { Lyric, provideLyric } from '@/core/lyric';
 import { MediaLibrary, provideMediaLibrary } from '@/core/mediaLibrary';
@@ -66,6 +67,9 @@ export function assembleContainer(): void {
     // —— player：依赖 pluginManager、config 和 mediaMeta ——
     const player = new Player({ pluginManager, config, mediaMeta });
     providePlayer(player);
+
+    // —— 局域网遥控台（分支版）：依赖 player + pluginManager + config；服务由 bootstrap 启动 ——
+    provideLan(new Lan({ player, pluginManager, config }));
 
     // —— history：仅依赖 config ——
     const history = new History({ config });

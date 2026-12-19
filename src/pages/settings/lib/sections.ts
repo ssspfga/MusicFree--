@@ -8,6 +8,7 @@ import { CacheSection } from '../components/CacheSection';
 import { CarSection } from '../components/CarSection';
 import { DownloadSection } from '../components/DownloadSection';
 import { InterfaceSection } from '../components/InterfaceSection';
+import { LanSection } from '../components/LanSection';
 import { LyricSection } from '../components/LyricSection';
 import { PermissionSection } from '../components/PermissionSection';
 import { PlaybackSection } from '../components/PlaybackSection';
@@ -23,6 +24,7 @@ export type SettingsSectionKey =
     | 'download'
     | 'lyric'
     | 'car'
+    | 'lan'
     | 'playlist'
     | 'interface'
     | 'appWidget'
@@ -80,6 +82,14 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
         icon: 'car',
         Component: CarSection,
         // CarSection：依赖 Android 媒体会话，iOS 整块不渲染
+        visible: Platform.OS === 'android',
+    },
+    {
+        key: 'lan',
+        titleKey: 'settings.lan.section',
+        icon: 'qr-code',
+        Component: LanSection,
+        // LanSection：遥控台靠 Android 原生 NativeLanServer 模块，其余平台整块不渲染
         visible: Platform.OS === 'android',
     },
     {

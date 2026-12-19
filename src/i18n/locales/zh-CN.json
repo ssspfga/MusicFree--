@@ -1759,6 +1759,15 @@
             "showLyric": "显示歌词",
             "showLyricHint": "开启后，车机、蓝牙设备、锁屏和播放通知会用当前这句歌词替代歌名，第二行显示「歌名 - 歌手」。"
         },
+        "lan": {
+            "section": "局域网遥控",
+            "enable": "开启局域网遥控台",
+            "enableHint": "开启后，同一 Wi-Fi 下的手机 / 电脑用浏览器打开下面的地址，即可搜索点歌、控制播放和管理插件。",
+            "copyHint": "点一下复制地址",
+            "copied": "地址已复制",
+            "noAddress": "未获取到局域网地址：请先连上 Wi-Fi",
+            "failed": "服务未启动：{error}"
+        },
         "playlist": {
             "section": "歌单与历史",
             "defaultOrder": "新建歌单的默认歌曲排序",

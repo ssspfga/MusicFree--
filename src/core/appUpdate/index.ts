@@ -68,6 +68,9 @@ export interface IAppUpdate {
     setVersionSkipped(version: string, skipped: boolean): void;
 }
 
+/** 局域网遥控分支标记：停用官方更新检查（见 check） */
+const LAN_FORK = true;
+
 /** 应用持久状态 store id 是冻结 wire，改名会破坏已有用户数据 */
 const APP_PERSIST_STATUS_STORE_ID = 'App.PersistStatus';
 const SKIPPED_VERSION_KEY = 'app.skipVersion';
@@ -171,6 +174,11 @@ export class AppUpdate implements IAppUpdate {
     #checkInFlight: Promise<UpdateCheckResult> | undefined;
 
     check(): Promise<UpdateCheckResult> {
+        // 局域网遥控分支（fun.upup.musicfree.lan）：不检查官方更新
+        // ——官方包签名与本分支不同，引导下载只会装不上；本分支靠 GitHub Actions 自行发布
+        if (LAN_FORK) {
+            return Promise.resolve({ kind: 'upToDate' });
+        }
         if (!this.#checkInFlight) {
             try {
                 setObject(this.#store, LAST_CHECK_AT_KEY, Date.now());

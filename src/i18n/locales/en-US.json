@@ -1900,6 +1900,15 @@
             "showLyric": "Show lyrics",
             "showLyricHint": "When on, the current lyric line replaces the song title on car and Bluetooth displays, the lock screen, and playback notifications. The second line shows “Song - Artist”."
         },
+        "lan": {
+            "section": "LAN remote",
+            "enable": "Enable LAN remote control",
+            "enableHint": "When on, any phone or computer on the same Wi-Fi can open the address below in a browser to search and play music, control playback and manage plugins.",
+            "copyHint": "Tap to copy",
+            "copied": "Address copied",
+            "noAddress": "No LAN address found: connect to Wi-Fi first",
+            "failed": "Server not running: {error}"
+        },
         "playlist": {
             "section": "Playlists & history",
             "defaultOrder": "Default song order for new playlists",

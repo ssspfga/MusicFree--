@@ -1,0 +1,495 @@
+/**
+ * 局域网遥控台网页（单文件，APK 内嵌，由 core/lan 的 HTTP 服务原样吐出）
+ * 纯原生 JS + 内联 CSS，无外部依赖（局域网环境不依赖外网 CDN）
+ * 注意：本文件是 TS 模板字符串，内嵌代码里**不能出现反引号与美元大括号**，故页面脚本全用单引号 + 字符串拼接
+ */
+export const LAN_WEBUI_HTML: string = `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0f1218">
+<title>MusicFree 遥控台</title>
+<style>
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:#0f1218;color:#e8ecf3;font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;-webkit-tap-highlight-color:transparent}
+header{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;padding:12px 16px;background:rgba(15,18,24,.92);border-bottom:1px solid #1f2633;backdrop-filter:blur(8px)}
+.brand{font-weight:700;font-size:17px}
+.conn{font-size:12px;color:#8b96a8}
+.conn.ok{color:#4ade80}
+.conn.bad{color:#f87171}
+main{max-width:760px;margin:0 auto;padding:14px 14px 90px}
+.card{background:#161b24;border:1px solid #222b3a;border-radius:14px;padding:14px}
+.nowrow{display:flex;gap:12px;align-items:center}
+.cover{width:64px;height:64px;flex:0 0 64px;border-radius:10px;background:#1f2735;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.cover img{width:100%;height:100%;object-fit:cover;display:none}
+.cover .ph{font-size:26px;color:#4b576b}
+.meta{min-width:0;flex:1}
+.title{font-size:17px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub{font-size:12.5px;color:#8b96a8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:3px}
+.badge{display:inline-block;margin-top:5px;font-size:11px;padding:1px 7px;border-radius:99px;background:#233049;color:#9db7e8}
+.seekwrap{display:flex;align-items:center;gap:8px;margin-top:12px}
+.t{font-size:11.5px;color:#8b96a8;font-variant-numeric:tabular-nums;min-width:34px;text-align:center}
+input[type=range]{-webkit-appearance:none;appearance:none;height:22px;background:transparent;flex:1;min-width:0}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:99px;background:#2b3446}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;margin-top:-6px;border-radius:50%;background:#5b8cff;border:0}
+input[type=range]::-moz-range-track{height:4px;border-radius:99px;background:#2b3446}
+input[type=range]::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:#5b8cff;border:0}
+.controls{display:flex;align-items:center;justify-content:center;gap:10px;margin-top:10px}
+.ctl{background:#1e2634;color:#e8ecf3;border:1px solid #2b3446;border-radius:10px;height:42px;min-width:46px;padding:0 10px;font-size:17px;cursor:pointer}
+.ctl:active{background:#28324a}
+.ctl.sm{font-size:12px;height:38px;min-width:56px}
+.ctl.main{width:60px;height:52px;font-size:22px;background:#2b4f9e;border-color:#3b6ad4}
+.ctl.main:active{background:#3b6ad4}
+.volrow{display:flex;align-items:center;gap:8px;margin-top:8px}
+.tabs{display:flex;gap:8px;margin:14px 0 10px}
+.tabs button{flex:1;height:38px;border-radius:10px;border:1px solid #222b3a;background:#141922;color:#9fb0c8;font-size:14px;cursor:pointer}
+.tabs button.on{background:#233049;color:#fff;border-color:#35507f}
+.tab{display:none}
+.tab.on{display:block}
+.searchbar,.install{display:flex;gap:8px;margin-bottom:8px}
+select,input[type=search],input[type=text]{height:40px;border-radius:10px;border:1px solid #2b3446;background:#121822;color:#e8ecf3;padding:0 10px;font-size:14px;min-width:0}
+select{max-width:34%}
+input[type=search],input[type=text]{flex:1}
+.searchbar button,.install button{height:40px;padding:0 14px;border-radius:10px;border:0;background:#2b4f9e;color:#fff;font-size:14px;cursor:pointer;flex:0 0 auto}
+.msg{font-size:12px;color:#8b96a8;min-height:16px}
+.list{margin-top:6px;display:flex;flex-direction:column;gap:2px}
+.row{display:flex;align-items:center;gap:10px;padding:8px 6px;border-radius:10px;cursor:pointer}
+.row:active{background:#1c2432}
+.row.cur{background:#1c2941}
+.row .num{width:26px;text-align:center;color:#5d6b82;font-size:12px;flex:0 0 26px}
+.grow{flex:1;min-width:0}
+.t1{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.t2{font-size:12px;color:#8b96a8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.thumb{width:42px;height:42px;flex:0 0 42px;border-radius:8px;object-fit:cover;background:#1f2735}
+.thumb.ph{display:flex;align-items:center;justify-content:center;color:#4b576b}
+.grouphead{margin:14px 0 4px;font-size:12px;color:#7f8ea6;letter-spacing:.02em}
+.mini{background:#1e2634;border:1px solid #2b3446;border-radius:8px;color:#c9d3e3;font-size:12px;height:30px;min-width:34px;padding:0 8px;cursor:pointer;flex:0 0 auto}
+.mini.danger{color:#f8a1a1;border-color:#5a2f2f}
+.mini:active{background:#28324a}
+.empty{color:#5d6b82;font-size:13px;padding:18px 4px;text-align:center}
+.btwn{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.prow{display:flex;align-items:center;gap:6px;padding:9px 6px;border-radius:10px}
+.prow .v{color:#9db7e8;font-size:11px}
+.toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%) translateY(20px);opacity:0;transition:all .2s;background:#233049;color:#fff;padding:9px 16px;border-radius:99px;font-size:13px;max-width:88vw;text-align:center;pointer-events:none;z-index:9}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">♪ MusicFree 遥控台</div>
+  <div id="conn" class="conn">连接中…</div>
+</header>
+<main>
+  <section class="card now">
+    <div class="nowrow">
+      <div class="cover"><img id="cover" alt=""><span class="ph" id="coverPh">♪</span></div>
+      <div class="meta">
+        <div id="title" class="title">未在播放</div>
+        <div id="artist" class="sub">在下方搜索点歌</div>
+        <span id="src" class="badge" style="display:none"></span>
+      </div>
+    </div>
+    <div class="seekwrap">
+      <span id="pos" class="t">0:00</span>
+      <input id="seek" type="range" min="0" max="1000" step="1" value="0">
+      <span id="dur" class="t">0:00</span>
+    </div>
+    <div class="controls">
+      <button id="btnRepeat" class="ctl sm" title="循环模式">列表</button>
+      <button id="btnPrev" class="ctl" title="上一首">⏮</button>
+      <button id="btnPlay" class="ctl main" title="播放/暂停">▶</button>
+      <button id="btnNext" class="ctl" title="下一首">⏭</button>
+      <button id="btnRate" class="ctl sm" title="倍速">1x</button>
+    </div>
+    <div class="volrow">
+      <span class="t">音量</span>
+      <input id="vol" type="range" min="0" max="100" step="1" value="100">
+    </div>
+  </section>
+
+  <nav class="tabs">
+    <button data-tab="search" class="on">搜索</button>
+    <button data-tab="queue">队列</button>
+    <button data-tab="plugins">插件</button>
+  </nav>
+
+  <section id="tab-search" class="tab on">
+    <div class="searchbar">
+      <select id="pluginSel"><option value="*">全部插件</option></select>
+      <input id="q" type="search" placeholder="歌名 / 歌手" enterkeyhint="search" autocomplete="off">
+      <button id="btnSearch">搜索</button>
+    </div>
+    <div id="searchMsg" class="msg"></div>
+    <div id="results" class="list"></div>
+  </section>
+
+  <section id="tab-queue" class="tab">
+    <div class="btwn">
+      <span id="queueInfo" class="msg"></span>
+      <button id="btnClearQueue" class="mini danger">清空队列</button>
+    </div>
+    <div id="queue" class="list"></div>
+  </section>
+
+  <section id="tab-plugins" class="tab">
+    <div class="install">
+      <input id="pluginUrl" type="text" placeholder="插件地址：xxx.js 或 plugins.json 订阅源" autocomplete="off">
+      <button id="btnInstall">安装</button>
+    </div>
+    <div class="btwn">
+      <span id="plugMsg" class="msg"></span>
+      <button id="btnUpdateAll" class="mini">全部更新</button>
+    </div>
+    <div id="plugins" class="list"></div>
+  </section>
+</main>
+<div id="toast" class="toast"></div>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var token = '';
+  try {
+    token = localStorage.getItem('lan_token') || '';
+    var sp = new URLSearchParams(location.search);
+    if (sp.get('token')) { token = sp.get('token'); localStorage.setItem('lan_token', token); }
+  } catch (e) {}
+  var state = null;
+  var duration = 0;
+  var seeking = false;
+  var coverUrl = '';
+  var queueSig = '';
+  var searchGroups = [];
+  var pluginsCache = [];
+  var rates = [1, 1.25, 1.5, 2, 0.75];
+  var toastTimer = null;
+
+  function esc(v) {
+    return String(v === undefined || v === null ? '' : v)
+      .split('&').join('&amp;').split('<').join('&lt;').split('>').join('&gt;')
+      .split('"').join('&quot;').split("'").join('&#39;');
+  }
+  function fmt(sec) {
+    if (!sec || sec < 0) sec = 0;
+    sec = Math.floor(sec);
+    var m = Math.floor(sec / 60), s = sec % 60;
+    return m + ':' + (s < 10 ? '0' + s : s);
+  }
+  function toast(msg) {
+    var el = $('toast');
+    el.textContent = msg;
+    el.className = 'toast show';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.className = 'toast'; }, 2600);
+  }
+  function api(path, method, body) {
+    method = method || 'GET';
+    var opts = { method: method, headers: { 'Content-Type': 'application/json' } };
+    if (token) opts.headers['X-Lan-Token'] = token;
+    if (body !== undefined) opts.body = JSON.stringify(body);
+    return fetch(path, opts).then(function (r) {
+      if (r.status === 401) {
+        var t = window.prompt('这台播放机设置了访问口令，请输入：');
+        if (t !== null) {
+          token = t.trim();
+          localStorage.setItem('lan_token', token);
+          return api(path, method, body);
+        }
+        throw new Error('需要口令');
+      }
+      return r.json().then(function (j) { return j; }, function () { return { ok: false, error: 'HTTP ' + r.status }; });
+    });
+  }
+  function setCover(u) {
+    if (u === coverUrl) return;
+    coverUrl = u;
+    var img = $('cover'), ph = $('coverPh');
+    if (u) { img.src = u; img.style.display = 'block'; ph.style.display = 'none'; }
+    else { img.removeAttribute('src'); img.style.display = 'none'; ph.style.display = 'flex'; }
+  }
+  $('cover').addEventListener('error', function () { setCoverCore(''); });
+  function setCoverCore(u) {
+    coverUrl = u;
+    var img = $('cover'), ph = $('coverPh');
+    img.style.display = 'none'; ph.style.display = 'flex';
+  }
+
+  // ---------- 状态渲染 ----------
+  function renderState(s) {
+    state = s;
+    $('conn').textContent = '已连接';
+    $('conn').className = 'conn ok';
+    var cur = s.current;
+    if (cur) {
+      $('title').textContent = cur.title || '未知曲目';
+      $('artist').textContent = (cur.artist || '未知歌手') + (cur.album ? ' · ' + cur.album : '');
+      $('src').textContent = cur.platform || '';
+      $('src').style.display = cur.platform ? 'inline-block' : 'none';
+      setCover(cur.artwork || '');
+    } else {
+      $('title').textContent = '未在播放';
+      $('artist').textContent = '在下方搜索点歌';
+      $('src').style.display = 'none';
+      setCover('');
+    }
+    var st = s.playback || 'idle';
+    var playing = st === 'playing' || st === 'loading' || st === 'buffering';
+    $('btnPlay').textContent = playing ? '⏸' : '▶';
+    duration = s.duration || 0;
+    if (!seeking) {
+      var p = s.position || 0;
+      $('seek').value = duration > 0 ? Math.round(p / duration * 1000) : 0;
+      $('pos').textContent = fmt(p);
+    }
+    $('dur').textContent = fmt(duration);
+    $('btnRepeat').textContent = s.repeat === 'SHUFFLE' ? '随机' : (s.repeat === 'SINGLE' ? '单曲' : '列表');
+    $('btnRate').textContent = (s.rate || 1) + 'x';
+    var q = s.queue || [];
+    var sig = q.length + '|' + s.index + '|' + (q.length ? q[q.length - 1].key : '');
+    if (sig !== queueSig) { queueSig = sig; renderQueue(s); }
+    $('queueInfo').textContent = q.length ? ('共 ' + q.length + ' 首 · 当前第 ' + (s.index + 1) + ' 首') : '队列为空';
+  }
+  function renderQueue(s) {
+    var q = s.queue || [];
+    var html = '';
+    for (var i = 0; i < q.length; i++) {
+      var it = q[i];
+      html += '<div class="row' + (i === s.index ? ' cur' : '') + '" data-qi="' + i + '">'
+        + '<div class="num">' + (i + 1) + '</div>'
+        + '<div class="grow"><div class="t1">' + esc(it.title) + '</div><div class="t2">' + esc(it.artist) + '</div></div>'
+        + '<span class="badge">' + esc(it.platform) + '</span>'
+        + '<button class="mini danger" data-rm="' + i + '" title="移除">✕</button>'
+        + '</div>';
+    }
+    $('queue').innerHTML = html || '<div class="empty">队列为空</div>';
+  }
+  function poll() {
+    api('/api/state').then(function (s) {
+      if (s && s.ok) renderState(s);
+      else { $('conn').textContent = '连接异常'; $('conn').className = 'conn bad'; }
+    }).catch(function () {
+      $('conn').textContent = '连接断开';
+      $('conn').className = 'conn bad';
+    });
+  }
+  setInterval(function () { if (!document.hidden) poll(); }, 1000);
+
+  // ---------- 播放控制 ----------
+  function act(path, body, okMsg) {
+    return api(path, 'POST', body || {}).then(function (r) {
+      if (r && r.ok) { if (okMsg) toast(okMsg); setTimeout(poll, 250); }
+      else toast('失败：' + ((r && r.error) || '未知错误'));
+      return r;
+    }).catch(function (e) { toast('失败：' + (e && e.message ? e.message : e)); });
+  }
+  $('btnPlay').onclick = function () { act('/api/toggle'); };
+  $('btnPrev').onclick = function () { act('/api/prev'); };
+  $('btnNext').onclick = function () { act('/api/next'); };
+  $('btnRepeat').onclick = function () { act('/api/repeat'); };
+  $('btnRate').onclick = function () {
+    var cur = (state && state.rate) || 1;
+    var idx = rates.indexOf(cur);
+    var next = rates[(idx + 1) % rates.length];
+    act('/api/rate', { rate: next }, '倍速 ' + next + 'x');
+  };
+  $('seek').addEventListener('input', function () {
+    seeking = true;
+    $('pos').textContent = fmt(duration * (this.value / 1000));
+  });
+  $('seek').addEventListener('change', function () {
+    var pos = duration * (this.value / 1000);
+    seeking = false;
+    act('/api/seek', { position: pos });
+  });
+  $('vol').addEventListener('change', function () {
+    act('/api/volume', { volume: this.value / 100 }, '音量 ' + this.value + '%');
+  });
+
+  // ---------- 标签页 ----------
+  var tabs = document.querySelectorAll('.tabs button');
+  for (var ti = 0; ti < tabs.length; ti++) {
+    tabs[ti].onclick = function () {
+      var name = this.getAttribute('data-tab');
+      for (var i = 0; i < tabs.length; i++) tabs[i].className = tabs[i] === this ? 'on' : '';
+      var panes = document.querySelectorAll('.tab');
+      for (var j = 0; j < panes.length; j++) panes[j].className = panes[j].id === 'tab-' + name ? 'tab on' : 'tab';
+      if (name === 'plugins') loadPlugins();
+      if (name === 'queue') poll();
+    };
+  }
+
+  // ---------- 搜索 ----------
+  function doSearch() {
+    var q = $('q').value.trim();
+    if (!q) { $('searchMsg').textContent = '输入歌名或歌手'; return; }
+    var sel = $('pluginSel').value;
+    $('searchMsg').textContent = '搜索中…';
+    $('results').innerHTML = '';
+    var body = { query: q };
+    if (sel && sel !== '*') body.platforms = [sel];
+    api('/api/search', 'POST', body).then(function (r) {
+      if (!r || !r.ok) { $('searchMsg').textContent = '搜索失败：' + ((r && r.error) || '未知错误'); return; }
+      searchGroups = r.groups || [];
+      var total = 0;
+      for (var i = 0; i < searchGroups.length; i++) total += searchGroups[i].items.length;
+      $('searchMsg').textContent = '找到 ' + total + ' 首';
+      renderResults();
+    }).catch(function (e) { $('searchMsg').textContent = '搜索失败：' + (e && e.message ? e.message : e); });
+  }
+  function renderResults() {
+    var html = '';
+    for (var g = 0; g < searchGroups.length; g++) {
+      var grp = searchGroups[g];
+      html += '<div class="grouphead">' + esc(grp.platform) + (grp.error ? ' · ' + esc(grp.error) : ' · ' + grp.items.length + ' 首') + '</div>';
+      for (var i = 0; i < grp.items.length; i++) {
+        var it = grp.items[i];
+        html += '<div class="row" data-g="' + g + '" data-i="' + i + '">'
+          + (it.artwork ? '<img class="thumb" loading="lazy" src="' + esc(it.artwork) + '" alt="">' : '<div class="thumb ph">♪</div>')
+          + '<div class="grow"><div class="t1">' + esc(it.title) + '</div><div class="t2">' + esc(it.artist) + (it.album ? ' · ' + esc(it.album) : '') + ' · ' + fmt(it.duration || 0) + '</div></div>'
+          + '<button class="mini" data-next="' + g + ':' + i + '" title="下一首播放">＋</button>'
+          + '</div>';
+      }
+    }
+    $('results').innerHTML = html || '<div class="empty">没有结果</div>';
+  }
+  $('btnSearch').onclick = doSearch;
+  $('q').addEventListener('keydown', function (e) { if (e.key === 'Enter') doSearch(); });
+  $('results').addEventListener('click', function (e) {
+    var t = e.target;
+    if (t && t.getAttribute && t.getAttribute('data-next') !== null) {
+      var pair = t.getAttribute('data-next').split(':');
+      var gi = parseInt(pair[0], 10), ii = parseInt(pair[1], 10);
+      var item = searchGroups[gi] && searchGroups[gi].items[ii];
+      if (item) act('/api/enqueueNext', { key: item.key }, '已加入下一首');
+      return;
+    }
+    var row = t;
+    while (row && row !== this && !(row.getAttribute && row.getAttribute('data-g') !== null && row.className.indexOf('row') >= 0)) row = row.parentNode;
+    if (!row || row === this) return;
+    var g = parseInt(row.getAttribute('data-g'), 10), i = parseInt(row.getAttribute('data-i'), 10);
+    var grp = searchGroups[g];
+    if (!grp) return;
+    var keys = [];
+    for (var k = 0; k < grp.items.length; k++) keys.push(grp.items[k].key);
+    act('/api/play', { key: grp.items[i].key, queue: keys }, '播放：' + grp.items[i].title);
+  });
+
+  // ---------- 队列 ----------
+  $('queue').addEventListener('click', function (e) {
+    var t = e.target;
+    if (t && t.getAttribute && t.getAttribute('data-rm') !== null) {
+      var idx = parseInt(t.getAttribute('data-rm'), 10);
+      var it = state && state.queue ? state.queue[idx] : null;
+      if (it) {
+        queueSig = '';
+        act('/api/queue/remove', { platform: it.platform, id: it.id }, '已移除');
+      }
+      return;
+    }
+    var row = t;
+    while (row && row !== this && !(row.getAttribute && row.getAttribute('data-qi') !== null && row.className.indexOf('row') >= 0)) row = row.parentNode;
+    if (!row || row === this) return;
+    var i = parseInt(row.getAttribute('data-qi'), 10);
+    var item = state && state.queue ? state.queue[i] : null;
+    if (item) act('/api/play', { key: item.key }, '播放：' + item.title);
+  });
+  $('btnClearQueue').onclick = function () {
+    if (!window.confirm('清空播放队列并停止播放？')) return;
+    queueSig = '';
+    act('/api/queue/clear', {}, '已清空');
+  };
+
+  // ---------- 插件 ----------
+  function loadPlugins() {
+    api('/api/plugins').then(function (r) {
+      if (!r || !r.ok) { $('plugMsg').textContent = '读取失败：' + ((r && r.error) || ''); return; }
+      renderPlugins(r.plugins || []);
+    }).catch(function (e) { $('plugMsg').textContent = '读取失败：' + (e && e.message ? e.message : e); });
+  }
+  function renderPlugins(list) {
+    pluginsCache = list;
+    var html = '';
+    for (var i = 0; i < list.length; i++) {
+      var p = list[i];
+      var stTxt = !p.enabled ? '已停用' : (p.state === 'error' ? ('异常：' + (p.errorReason || '')) : (p.state === 'ready' ? '已启用' : '已启用（按需加载）'));
+      html += '<div class="prow">'
+        + '<div class="grow"><div class="t1">' + esc(p.platform) + (p.version ? ' <span class="v">v' + esc(p.version) + '</span>' : '') + '</div>'
+        + '<div class="t2">' + esc(p.author || '') + (p.description ? ' · ' + esc(p.description) : '') + '</div>'
+        + '<div class="t2">' + esc(stTxt) + (p.searchable ? ' · 可搜索' : '') + '</div></div>'
+        + '<button class="mini" data-toggle="' + i + '">' + (p.enabled ? '停用' : '启用') + '</button>'
+        + '<button class="mini" data-upd="' + i + '">更新</button>'
+        + '<button class="mini danger" data-del="' + i + '">卸载</button>'
+        + '</div>';
+    }
+    $('plugins').innerHTML = html || '<div class="empty">还没有安装插件</div>';
+    var sel = $('pluginSel');
+    var cur = sel.value || '*';
+    var opts = '<option value="*">全部插件</option>';
+    for (var k = 0; k < list.length; k++) {
+      if (list[k].enabled && list[k].searchable) {
+        opts += '<option value="' + esc(list[k].platform) + '">' + esc(list[k].platform) + '</option>';
+      }
+    }
+    sel.innerHTML = opts;
+    sel.value = cur;
+    if (sel.value !== cur) sel.value = '*';
+  }
+  function summarize(results) {
+    if (!results || !results.length) return '没有结果';
+    var parts = [];
+    for (var i = 0; i < results.length; i++) {
+      var r = results[i];
+      if (r.ok) parts.push((r.skipped ? '跳过 ' : (r.alreadyInstalled ? '已装 ' : '成功 ')) + (r.platform || ''));
+      else parts.push('失败(' + r.reason + (r.detail && r.detail.status ? ' ' + r.detail.status : '') + ')');
+    }
+    return parts.join('，');
+  }
+  $('plugins').addEventListener('click', function (e) {
+    var t = e.target;
+    if (!t || !t.getAttribute) return;
+    var i;
+    if (t.getAttribute('data-toggle') !== null) {
+      i = parseInt(t.getAttribute('data-toggle'), 10);
+      var p = pluginsCache[i];
+      if (p) act('/api/plugins/enable', { platform: p.platform, enabled: !p.enabled }, (p.enabled ? '已停用 ' : '已启用 ') + p.platform).then(function () { setTimeout(loadPlugins, 300); });
+    } else if (t.getAttribute('data-upd') !== null) {
+      i = parseInt(t.getAttribute('data-upd'), 10);
+      var p2 = pluginsCache[i];
+      if (p2) { $('plugMsg').textContent = '正在更新 ' + p2.platform + '…'; act('/api/plugins/update', { platform: p2.platform }).then(function (r) { $('plugMsg').textContent = r && r.ok ? summarize([r.result]) : ('失败：' + ((r && r.error) || '')); setTimeout(loadPlugins, 300); }); }
+    } else if (t.getAttribute('data-del') !== null) {
+      i = parseInt(t.getAttribute('data-del'), 10);
+      var p3 = pluginsCache[i];
+      if (p3 && window.confirm('卸载插件 ' + p3.platform + '？')) {
+        act('/api/plugins/uninstall', { platform: p3.platform }, '已卸载 ' + p3.platform).then(function () { setTimeout(loadPlugins, 300); });
+      }
+    }
+  });
+  $('btnInstall').onclick = function () {
+    var url = $('pluginUrl').value.trim();
+    if (!url) { $('plugMsg').textContent = '粘贴插件地址'; return; }
+    $('plugMsg').textContent = '正在安装…';
+    api('/api/plugins/install', 'POST', { url: url }).then(function (r) {
+      if (!r || !r.ok) { $('plugMsg').textContent = '安装失败：' + ((r && r.error) || ''); return; }
+      $('plugMsg').textContent = summarize(r.results);
+      $('pluginUrl').value = '';
+      loadPlugins();
+    }).catch(function (e) { $('plugMsg').textContent = '安装失败：' + (e && e.message ? e.message : e); });
+  };
+  $('btnUpdateAll').onclick = function () {
+    $('plugMsg').textContent = '正在更新全部插件…';
+    api('/api/plugins/updateAll', 'POST', {}).then(function (r) {
+      $('plugMsg').textContent = r && r.ok ? summarize(r.results) : ('失败：' + ((r && r.error) || ''));
+      loadPlugins();
+    }).catch(function (e) { $('plugMsg').textContent = '失败：' + (e && e.message ? e.message : e); });
+  };
+
+  // ---------- 启动 ----------
+  poll();
+  loadPlugins();
+  $('q').focus && null;
+})();
+</script>
+</body>
+</html>`;

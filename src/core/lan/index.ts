@@ -1,0 +1,697 @@
+/**
+ * 局域网遥控台：分支版内置的 HTTP 服务（原生 NativeLanServer）+ 路由 + 内嵌网页遥控台
+ * 原生只做 ServerSocket 收发，所有路由 / 静态页 / JSON 在这里；依赖 player / pluginManager / config
+ * 启动由 bootstrap 在 player.setup 之后调 start()；Android-only，其它平台为 no-op
+ */
+import { appVersion } from '@/infra/device';
+import { audioEngine } from '@/native/audioEngine';
+import { lanServer } from '@/native/lanServer';
+import { mediaKey } from '@/utils/media';
+
+import { RepeatMode } from '@/core/player';
+
+import { LAN_WEBUI_HTML } from './webui';
+
+import type { IConfig } from '@/core/config';
+import type { IPlayer } from '@/core/player';
+import type { IPluginManager } from '@/core/plugin';
+import type { LanHttpRequest, LanHttpResponse } from '@/native/lanServer';
+import type { MediaType, MusicItem, QualityKey } from '@/types';
+
+const DEFAULT_PORT = 8765;
+/** 搜索结果内存缓存上限（曲目 key → 完整 MusicItem）；超出按插入序淘汰最早 */
+const ITEM_CACHE_LIMIT = 5000;
+/** 状态快照里最多回传多少条队列（遥控台不需要看完 10000 首） */
+const STATE_QUEUE_LIMIT = 500;
+/** 单插件搜索超时（毫秒） */
+const SEARCH_TIMEOUT_MS = 20_000;
+/** 响应附加头 */
+const JSON_HEADERS = { 'Cache-Control': 'no-store' };
+
+const QUALITY_KEYS: readonly QualityKey[] = ['low', 'standard', 'high', 'super'];
+
+export interface LanDeps {
+    player: IPlayer;
+    pluginManager: IPluginManager;
+    config: IConfig;
+}
+
+export interface LanStatus {
+    supported: boolean;
+    running: boolean;
+    port: number;
+    urls: string[];
+    lastError: string;
+}
+
+/** 遥控台回传给浏览器的曲目摘要（不含 lyric / source 等大字段；播放时用 key 回查完整对象） */
+interface SlimMusic {
+    key: string;
+    platform: string;
+    id: string;
+    title: string;
+    artist: string;
+    album: string;
+    artwork: string;
+    duration: number;
+}
+
+function json(status: number, data: unknown): LanHttpResponse {
+    return {
+        status,
+        contentType: 'application/json; charset=utf-8',
+        headers: JSON_HEADERS,
+        body: JSON.stringify(data),
+    };
+}
+
+function ok(data: Record<string, unknown> = {}): LanHttpResponse {
+    return json(200, { ok: true, ...data });
+}
+
+function fail(status: number, error: string, extra?: Record<string, unknown>): LanHttpResponse {
+    return json(status, { ok: false, error, ...(extra ?? {}) });
+}
+
+function errorMessage(e: unknown): string {
+    if (e instanceof Error && e.message) {
+        return e.message;
+    }
+    return String(e);
+}
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('请求超时')), ms);
+        p.then(
+            value => {
+                clearTimeout(timer);
+                resolve(value);
+            },
+            err => {
+                clearTimeout(timer);
+                reject(err);
+            },
+        );
+    });
+}
+
+function clamp(value: number, min: number, max: number): number {
+    if (!Number.isFinite(value)) {
+        return min;
+    }
+    return Math.min(max, Math.max(min, value));
+}
+
+function isNumber(v: unknown): v is number {
+    return typeof v === 'number' && Number.isFinite(v);
+}
+
+function slimOf(item: MusicItem): SlimMusic {
+    return {
+        key: mediaKey(item),
+        platform: item.platform,
+        id: item.id,
+        title: typeof item.title === 'string' ? item.title : '',
+        artist: typeof item.artist === 'string' ? item.artist : '',
+        album: typeof item.album === 'string' ? item.album : '',
+        artwork: typeof item.artwork === 'string' ? item.artwork : '',
+        duration: isNumber(item.duration) ? item.duration : 0,
+    };
+}
+
+function looksLikeMusicItem(v: unknown): v is MusicItem {
+    if (!v || typeof v !== 'object') {
+        return false;
+    }
+    const o = v as { platform?: unknown; id?: unknown };
+    return typeof o.platform === 'string' && typeof o.id === 'string' && o.platform !== '' && o.id !== '';
+}
+
+export class Lan {
+    readonly #player: IPlayer;
+    readonly #pluginManager: IPluginManager;
+    readonly #config: IConfig;
+
+    #started = false;
+    #running = false;
+    #port = 0;
+    #urls: string[] = [];
+    #lastError = '';
+    #unsubRequest: (() => void) | null = null;
+    #unsubConfig: (() => void) | null = null;
+    readonly #items = new Map<string, MusicItem>();
+    readonly #listeners = new Set<() => void>();
+    /** 串行化 start / stop / 配置变更，避免并发重启打架 */
+    #chain: Promise<void> = Promise.resolve();
+
+    constructor(deps: LanDeps) {
+        this.#player = deps.player;
+        this.#pluginManager = deps.pluginManager;
+        this.#config = deps.config;
+    }
+
+    // —— 生命周期 ——
+
+    /** 启动：读配置起服务；订阅 lan.enabled / lan.port 变更自动重启。幂等 */
+    start(): Promise<void> {
+        if (!lanServer.supported || this.#started) {
+            return Promise.resolve();
+        }
+        this.#started = true;
+        this.#unsubConfig = this.#config.subscribe(
+            ['lan.enabled', 'lan.port'],
+            () => {
+                this.#enqueue(() => this.#applyConfig());
+            },
+        );
+        return this.#enqueue(() => this.#applyConfig());
+    }
+
+    /** 停服务并取消订阅（测试 / 退出用） */
+    stop(): Promise<void> {
+        if (this.#unsubConfig) {
+            this.#unsubConfig();
+            this.#unsubConfig = null;
+        }
+        this.#started = false;
+        return this.#enqueue(() => this.#stopServer());
+    }
+
+    getStatus(): LanStatus {
+        return {
+            supported: lanServer.supported,
+            running: this.#running,
+            port: this.#port,
+            urls: this.#urls,
+            lastError: this.#lastError,
+        };
+    }
+
+    subscribe(cb: () => void): () => void {
+        this.#listeners.add(cb);
+        return () => {
+            this.#listeners.delete(cb);
+        };
+    }
+
+    #emit(): void {
+        for (const cb of [...this.#listeners]) {
+            try {
+                cb();
+            } catch {
+                // 监听方异常不影响服务
+            }
+        }
+    }
+
+    #enqueue(task: () => Promise<void>): Promise<void> {
+        this.#chain = this.#chain.then(task, task).catch(() => undefined);
+        return this.#chain;
+    }
+
+    async #applyConfig(): Promise<void> {
+        const enabled = this.#config.get('lan.enabled') ?? true;
+        const port = this.#config.get('lan.port') ?? DEFAULT_PORT;
+        if (!enabled) {
+            await this.#stopServer();
+            return;
+        }
+        if (this.#running && this.#port === port) {
+            await this.#refreshUrls();
+            this.#emit();
+            return;
+        }
+        await this.#stopServer();
+        this.#unsubRequest = lanServer.onRequest(req => {
+            this.#handle(req).catch(() => undefined);
+        });
+        try {
+            const actual = await lanServer.start(port);
+            this.#running = true;
+            this.#port = actual;
+            this.#lastError = '';
+            await this.#refreshUrls();
+        } catch (e) {
+            this.#running = false;
+            this.#port = 0;
+            this.#urls = [];
+            this.#lastError = errorMessage(e);
+            if (this.#unsubRequest) {
+                this.#unsubRequest();
+                this.#unsubRequest = null;
+            }
+        }
+        this.#emit();
+    }
+
+    async #stopServer(): Promise<void> {
+        if (this.#unsubRequest) {
+            this.#unsubRequest();
+            this.#unsubRequest = null;
+        }
+        if (this.#running) {
+            try {
+                await lanServer.stop();
+            } catch {
+                // 停失败也把状态清干净
+            }
+        }
+        const changed = this.#running || this.#port !== 0;
+        this.#running = false;
+        this.#port = 0;
+        this.#urls = [];
+        if (changed) {
+            this.#emit();
+        }
+    }
+
+    async #refreshUrls(): Promise<void> {
+        try {
+            const addrs = await lanServer.getLocalAddresses();
+            this.#urls = addrs.map(addr => `http://${addr}:${this.#port}`);
+        } catch {
+            this.#urls = [];
+        }
+    }
+
+    // —— 请求处理 ——
+
+    async #handle(req: LanHttpRequest): Promise<void> {
+        let res: LanHttpResponse;
+        try {
+            res = await this.#route(req);
+        } catch (e) {
+            res = fail(500, errorMessage(e));
+        }
+        try {
+            lanServer.respond(req.id, res);
+        } catch {
+            // 请求已超时（原生 504 了）或模块失效：忽略
+        }
+    }
+
+    async #route(req: LanHttpRequest): Promise<LanHttpResponse> {
+        const method = req.method.toUpperCase();
+        const [path, queryString] = splitPath(req.path);
+        const query = parseQuery(queryString);
+
+        if (method === 'OPTIONS') {
+            return { status: 204, contentType: '', headers: JSON_HEADERS, body: '' };
+        }
+        // 遥控台页面本身不需要口令（页面脚本自带口令输入 / 存储）
+        if (path === '/' || path === '/index.html') {
+            if (method !== 'GET') {
+                return fail(405, 'Method Not Allowed');
+            }
+            return {
+                status: 200,
+                contentType: 'text/html; charset=utf-8',
+                headers: JSON_HEADERS,
+                body: LAN_WEBUI_HTML,
+            };
+        }
+        if (!path.startsWith('/api/')) {
+            return fail(404, 'Not Found');
+        }
+        // —— 口令校验（配置了 lan.token 才校验）——
+        const token = this.#config.get('lan.token') ?? '';
+        if (token) {
+            const provided =
+                req.headers['x-lan-token'] ?? (typeof query.token === 'string' ? query.token : '');
+            if (provided !== token) {
+                return fail(401, '需要访问口令', { auth: true });
+            }
+        }
+        const body = parseBody(req.body);
+
+        switch (`${method} ${path}`) {
+            case 'GET /api/state':
+                return this.#stateResponse();
+
+            // —— 播放控制 ——
+            case 'POST /api/toggle':
+                await this.#player.togglePlayback();
+                return ok();
+            case 'POST /api/pause':
+                await this.#player.pause();
+                return ok();
+            case 'POST /api/resume':
+                await this.#player.play();
+                return ok();
+            case 'POST /api/next':
+                await this.#player.skipToNext();
+                return ok();
+            case 'POST /api/prev':
+                await this.#player.skipToPrevious();
+                return ok();
+            case 'POST /api/play':
+                return this.#playFromBody(body);
+            case 'POST /api/seek':
+                return this.#seekFromBody(body);
+            case 'POST /api/repeat':
+                return this.#repeatFromBody(body);
+            case 'POST /api/rate':
+                return this.#rateFromBody(body);
+            case 'POST /api/volume':
+                return this.#volumeFromBody(body);
+            case 'POST /api/quality':
+                return this.#qualityFromBody(body);
+            case 'POST /api/enqueueNext':
+                return this.#enqueueNextFromBody(body);
+            case 'POST /api/queue/remove':
+                return this.#queueRemoveFromBody(body);
+            case 'POST /api/queue/clear':
+                await this.#player.clearQueue();
+                return ok();
+
+            // —— 搜索 ——
+            case 'POST /api/search':
+                return this.#searchFromBody(body);
+
+            // —— 插件管理 ——
+            case 'GET /api/plugins':
+                return ok({ plugins: this.#pluginsPayload() });
+            case 'POST /api/plugins/install':
+                return this.#pluginInstallFromBody(body);
+            case 'POST /api/plugins/uninstall':
+                return this.#pluginUninstallFromBody(body);
+            case 'POST /api/plugins/enable':
+                return this.#pluginEnableFromBody(body);
+            case 'POST /api/plugins/update':
+                return this.#pluginUpdateFromBody(body);
+            case 'POST /api/plugins/updateAll':
+                return this.#pluginUpdateAll();
+            default:
+                return fail(404, `没有这个接口：${method} ${path}`);
+        }
+    }
+
+    // —— 曲目缓存 ——
+
+    #remember(item: MusicItem): void {
+        if (!looksLikeMusicItem(item)) {
+            return;
+        }
+        const key = mediaKey(item);
+        if (this.#items.has(key)) {
+            // 刷新插入序（Map 保持插入序，重新 set 即挪到末尾）
+            this.#items.delete(key);
+        }
+        this.#items.set(key, item);
+        while (this.#items.size > ITEM_CACHE_LIMIT) {
+            const oldest = this.#items.keys().next();
+            if (oldest.done) {
+                break;
+            }
+            this.#items.delete(oldest.value);
+        }
+    }
+
+    #itemOfKey(key: unknown): MusicItem | undefined {
+        if (typeof key !== 'string' || !key) {
+            return undefined;
+        }
+        return this.#items.get(key);
+    }
+
+    #slimOf(item: MusicItem): SlimMusic {
+        this.#remember(item);
+        return slimOf(item);
+    }
+
+    // —— 播放控制实现 ——
+
+    #stateResponse(): LanHttpResponse {
+        const current = this.#player.getCurrentMusic();
+        const progress = this.#player.getProgress();
+        const queue = this.#player.getQueue();
+        if (current) {
+            this.#remember(current);
+        }
+        const shown = queue.slice(0, STATE_QUEUE_LIMIT);
+        for (const item of shown) {
+            this.#remember(item);
+        }
+        return ok({
+            version: appVersion,
+            playback: this.#player.getPlaybackState(),
+            current: current ? slimOf(current) : null,
+            position: progress?.position ?? 0,
+            duration: progress?.duration ?? 0,
+            buffered: progress?.buffered ?? 0,
+            queue: shown.map(slimOf),
+            queueLength: queue.length,
+            index: this.#player.getCurrentIndex(),
+            repeat: this.#player.getRepeatMode(),
+            rate: this.#player.getPlaybackRate(),
+            quality: this.#player.getPreferredQuality(),
+        });
+    }
+
+    async #playFromBody(body: Record<string, unknown>): Promise<LanHttpResponse> {
+        const item = this.#itemOfKey(body.key);
+        if (!item) {
+            return fail(404, '曲目已过期，请重新搜索');
+        }
+        const rawQueue = body.queue;
+        let queue: MusicItem[] | null = null;
+        if (Array.isArray(rawQueue)) {
+            queue = rawQueue
+                .map(k => this.#itemOfKey(k))
+                .filter((v): v is MusicItem => v !== undefined);
+        }
+        await this.#player.replaceQueueAndPlay(
+            item,
+            queue && queue.length > 0 ? queue : [item],
+        );
+        return ok({ playing: slimOf(item) });
+    }
+
+    async #seekFromBody(body: Record<string, unknown>): Promise<LanHttpResponse> {
+        if (!isNumber(body.position)) {
+            return fail(400, '缺少 position');
+        }
+        const duration = this.#player.getProgress()?.duration ?? 0;
+        const position = duration > 0 ? clamp(body.position, 0, duration) : Math.max(0, body.position);
+        await this.#player.seekTo(position);
+        return ok({ position });
+    }
+
+    async #repeatFromBody(body: Record<string, unknown>): Promise<LanHttpResponse> {
+        const mode = body.mode;
+        if (typeof mode === 'string' && (Object.values(RepeatMode) as string[]).includes(mode)) {
+            await this.#player.setRepeatMode(mode as RepeatMode);
+        } else {
+            await this.#player.toggleRepeatMode();
+        }
+        return ok({ repeat: this.#player.getRepeatMode() });
+    }
+
+    async #rateFromBody(body: Record<string, unknown>): Promise<LanHttpResponse> {
+        if (!isNumber(body.rate)) {
+            return fail(400, '缺少 rate');
+        }
+        const rate = clamp(body.rate, 0.5, 3);
+        await this.#player.setPlaybackRate(rate);
+        return ok({ rate });
+    }
+
+    async #volumeFromBody(body: Record<string, unknown>): Promise<LanHttpResponse> {
+        if (!isNumber(body.volume)) {
+            return fail(400, '缺少 volume');
+        }
+        const volume = clamp(body.volume, 0, 1);
+        await audioEngine.setVolume(volume);
+        return ok({ volume });
+    }
+
+    async #qualityFromBody(body: Record<string, unknown>): Promise<LanHttpResponse> {
+        const quality = body.quality;
+        if (typeof quality !== 'string' || !(QUALITY_KEYS as readonly string[]).includes(quality)) {
+            return fail(400, '未知音质');
+        }
+        await this.#player.setPreferredQuality(quality as QualityKey);
+        return ok({ quality });
+    }
+
+    async #enqueueNextFromBody(body: Record<string, unknown>): Promise<LanHttpResponse> {
+        const keys = Array.isArray(body.keys) ? body.keys : [body.key];
+        const items = keys
+            .map(k => this.#itemOfKey(k))
+            .filter((v): v is MusicItem => v !== undefined);
+        if (items.length === 0) {
+            return fail(404, '曲目已过期，请重新搜索');
+        }
+        await this.#player.enqueueNext(items);
+        return ok({ added: items.length });
+    }
+
+    async #queueRemoveFromBody(body: Record<string, unknown>): Promise<LanHttpResponse> {
+        const platform = body.platform;
+        const id = body.id;
+        if (typeof platform !== 'string' || typeof id !== 'string') {
+            return fail(400, '缺少 platform / id');
+        }
+        await this.#player.removeFromQueue({ platform, id });
+        return ok();
+    }
+
+    // —— 搜索 ——
+
+    async #searchFromBody(body: Record<string, unknown>): Promise<LanHttpResponse> {
+        const query = typeof body.query === 'string' ? body.query.trim() : '';
+        if (!query) {
+            return fail(400, '缺少搜索关键词');
+        }
+        const type: MediaType = 'music';
+        let plugins = this.#pluginManager.getSearchablePlugins('music');
+        const wanted = Array.isArray(body.platforms)
+            ? body.platforms.filter((v): v is string => typeof v === 'string')
+            : [];
+        if (wanted.length > 0) {
+            plugins = plugins.filter(p => wanted.includes(p.platform));
+        }
+        if (plugins.length === 0) {
+            return fail(400, '没有可搜索的已启用插件（先到「插件」页安装并启用音源插件）');
+        }
+        const groups = await Promise.all(
+            plugins.map(async plugin => {
+                try {
+                    const result = await withTimeout(
+                        plugin.methods.search(query, 1, type),
+                        SEARCH_TIMEOUT_MS,
+                    );
+                    const raw = Array.isArray(result?.data) ? result.data : [];
+                    const items: SlimMusic[] = [];
+                    for (const item of raw) {
+                        if (looksLikeMusicItem(item)) {
+                            items.push(this.#slimOf(item));
+                        }
+                        if (items.length >= 60) {
+                            break;
+                        }
+                    }
+                    return { platform: plugin.platform, items };
+                } catch (e) {
+                    return { platform: plugin.platform, items: [] as SlimMusic[], error: errorMessage(e) };
+                }
+            }),
+        );
+        return ok({ groups });
+    }
+
+    // —— 插件管理 ——
+
+    #pluginsPayload(): Array<Record<string, unknown>> {
+        return this.#pluginManager.getAll().map(p => ({
+            platform: p.platform,
+            version: p.version ?? '',
+            author: p.author ?? '',
+            description: p.description ?? '',
+            state: p.state,
+            errorReason: p.errorReason ?? '',
+            srcUrl: p.srcUrl ?? '',
+            enabled: this.#pluginManager.isEnabled(p.platform),
+            searchable:
+                p.supportedMethods.has('search') &&
+                (p.supportedSearchTypes === undefined ||
+                    p.supportedSearchTypes.includes('music' as MediaType)),
+        }));
+    }
+
+    async #pluginInstallFromBody(body: Record<string, unknown>): Promise<LanHttpResponse> {
+        const url = typeof body.url === 'string' ? body.url.trim() : '';
+        if (!/^https?:\/\//i.test(url)) {
+            return fail(400, '地址需以 http:// 或 https:// 开头');
+        }
+        const results = await this.#pluginManager.installFromUrl(url);
+        return ok({ results });
+    }
+
+    async #pluginUninstallFromBody(body: Record<string, unknown>): Promise<LanHttpResponse> {
+        const platform = typeof body.platform === 'string' ? body.platform : '';
+        if (!platform) {
+            return fail(400, '缺少 platform');
+        }
+        await this.#pluginManager.uninstall(platform);
+        return ok();
+    }
+
+    async #pluginEnableFromBody(body: Record<string, unknown>): Promise<LanHttpResponse> {
+        const platform = typeof body.platform === 'string' ? body.platform : '';
+        if (!platform) {
+            return fail(400, '缺少 platform');
+        }
+        this.#pluginManager.setEnabled(platform, body.enabled === true);
+        return ok({ enabled: this.#pluginManager.isEnabled(platform) });
+    }
+
+    async #pluginUpdateFromBody(body: Record<string, unknown>): Promise<LanHttpResponse> {
+        const platform = typeof body.platform === 'string' ? body.platform : '';
+        if (!platform) {
+            return fail(400, '缺少 platform');
+        }
+        const result = await this.#pluginManager.update(platform);
+        return ok({ result });
+    }
+
+    async #pluginUpdateAll(): Promise<LanHttpResponse> {
+        const results = await this.#pluginManager.updateAll();
+        return ok({ results });
+    }
+}
+
+// —— 请求解析小工具 ——
+
+function splitPath(raw: string): [string, string] {
+    const idx = raw.indexOf('?');
+    if (idx < 0) {
+        return [raw || '/', ''];
+    }
+    return [raw.slice(0, idx) || '/', raw.slice(idx + 1)];
+}
+
+function parseQuery(queryString: string): Record<string, string> {
+    const out: Record<string, string> = {};
+    if (!queryString) {
+        return out;
+    }
+    for (const pair of queryString.split('&')) {
+        if (!pair) {
+            continue;
+        }
+        const eq = pair.indexOf('=');
+        const key = eq < 0 ? pair : pair.slice(0, eq);
+        const value = eq < 0 ? '' : pair.slice(eq + 1);
+        try {
+            out[decodeURIComponent(key)] = decodeURIComponent(value.replace(/\+/g, ' '));
+        } catch {
+            out[key] = value;
+        }
+    }
+    return out;
+}
+
+function parseBody(raw: string): Record<string, unknown> {
+    if (!raw) {
+        return {};
+    }
+    try {
+        const parsed: unknown = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            return parsed as Record<string, unknown>;
+        }
+    } catch {
+        // 非 JSON 体按空对象处理
+    }
+    return {};
+}
+
+/** 裸对象 live-binding：UX（设置页）/ core 经此读写；由 app/container 装配 */
+export let lan: Lan;
+
+/** 仅 app/container 调：装配 lan 单例 */
+export function provideLan(instance: Lan): void {
+    lan = instance;
+}

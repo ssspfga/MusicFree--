@@ -1759,6 +1759,15 @@
             "showLyric": "顯示歌詞",
             "showLyricHint": "開啟後，車機、藍牙裝置、鎖定畫面和播放通知會用目前這句歌詞取代歌名，第二行顯示「歌名 - 歌手」。"
         },
+        "lan": {
+            "section": "區域網路遙控",
+            "enable": "開啟區域網路遙控台",
+            "enableHint": "開啟後，同一 Wi-Fi 下的手機 / 電腦用瀏覽器開啟下面的網址，即可搜尋點歌、控制播放與管理外掛。",
+            "copyHint": "點一下複製網址",
+            "copied": "網址已複製",
+            "noAddress": "未取得區域網路位址：請先連上 Wi-Fi",
+            "failed": "服務未啟動：{error}"
+        },
         "playlist": {
             "section": "歌單與歷史",
             "defaultOrder": "建立歌單的預設歌曲排序",

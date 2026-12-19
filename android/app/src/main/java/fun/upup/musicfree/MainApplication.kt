@@ -12,6 +12,7 @@ import `fun`.upup.musicfree.archive.NativeArchivePackage
 import `fun`.upup.musicfree.audio.NativeAudioPackage
 import `fun`.upup.musicfree.download.NativeDownloadPackage
 import `fun`.upup.musicfree.floatingLyric.NativeFloatingLyricPackage
+import `fun`.upup.musicfree.lan.NativeLanServerPackage
 import `fun`.upup.musicfree.mediaScanner.NativeMediaScannerPackage
 import `fun`.upup.musicfree.sharedStorage.NativeSharedStoragePackage
 import `fun`.upup.musicfree.system.NativeSystemPackage
@@ -39,6 +40,7 @@ class MainApplication : Application(), ReactApplication {
           add(NativeSharedStoragePackage())
           add(NativeAppWidgetPackage())
           add(NativeArchivePackage())
+          add(NativeLanServerPackage())
         },
     )
   }
