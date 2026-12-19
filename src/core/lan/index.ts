@@ -13,6 +13,7 @@ import { LAN_WEBUI_HTML } from './webui';
 
 import type { IConfig } from '@/core/config';
 import type { IPlayer } from '@/core/player';
+import type { IPlaylist } from '@/core/playlist';
 import type { IPluginManager } from '@/core/plugin';
 import type { LanHttpRequest, LanHttpResponse } from '@/native/lanServer';
 import type { MediaType, MusicItem, QualityKey } from '@/types';
@@ -33,6 +34,7 @@ export interface LanDeps {
     player: IPlayer;
     pluginManager: IPluginManager;
     config: IConfig;
+    playlist: IPlaylist;
 }
 
 export interface LanStatus {
@@ -131,6 +133,7 @@ export class Lan {
     readonly #player: IPlayer;
     readonly #pluginManager: IPluginManager;
     readonly #config: IConfig;
+    readonly #playlist: IPlaylist;
 
     #started = false;
     #running = false;
@@ -148,6 +151,7 @@ export class Lan {
         this.#player = deps.player;
         this.#pluginManager = deps.pluginManager;
         this.#config = deps.config;
+        this.#playlist = deps.playlist;
     }
 
     // —— 生命周期 ——
@@ -374,6 +378,18 @@ export class Lan {
             case 'POST /api/search':
                 return this.#searchFromBody(body);
 
+            // —— 歌单（MusicFree 本地歌单）——
+            case 'GET /api/playlists':
+                return this.#playlistsResponse();
+            case 'POST /api/playlists/detail':
+                return this.#playlistDetailFromBody(body);
+            case 'POST /api/playlists/add':
+                return this.#playlistAddFromBody(body);
+            case 'POST /api/playlists/remove':
+                return this.#playlistRemoveFromBody(body);
+            case 'POST /api/playlists/create':
+                return this.#playlistCreateFromBody(body);
+
             // —— 插件管理 ——
             case 'GET /api/plugins':
                 return ok({ plugins: this.#pluginsPayload() });
@@ -593,6 +609,94 @@ export class Lan {
             }),
         );
         return ok({ groups });
+    }
+
+    // —— 歌单（MusicFree 本地歌单：含「我喜欢」）——
+
+    #playlistsResponse(): LanHttpResponse {
+        const playlists = this.#playlist.getLocalPlaylists().map(p => ({
+            id: p.id,
+            title: p.title,
+            kind: p.kind,
+            musicCount: p.musicCount,
+            artwork: p.artwork ?? '',
+            description: p.description ?? '',
+        }));
+        return ok({ playlists });
+    }
+
+    async #playlistDetailFromBody(body: Record<string, unknown>): Promise<LanHttpResponse> {
+        const id = typeof body.id === 'string' ? body.id : '';
+        if (!id) {
+            return fail(400, '缺少歌单 id');
+        }
+        const detail = await this.#playlist.loadLocalPlaylist(id);
+        if (!detail) {
+            return fail(404, '歌单不存在');
+        }
+        const shown = detail.musicList.slice(0, STATE_QUEUE_LIMIT);
+        const items = shown.map(item => this.#slimOf(item));
+        return ok({
+            playlist: {
+                id: detail.id,
+                title: detail.title,
+                kind: detail.kind,
+                musicCount: detail.musicCount,
+                artwork: detail.artwork ?? '',
+            },
+            items,
+            total: detail.musicList.length,
+        });
+    }
+
+    async #playlistAddFromBody(body: Record<string, unknown>): Promise<LanHttpResponse> {
+        const id = typeof body.id === 'string' ? body.id : '';
+        if (!id) {
+            return fail(400, '缺少歌单 id');
+        }
+        const keys = Array.isArray(body.keys)
+            ? body.keys
+            : typeof body.key === 'string'
+              ? [body.key]
+              : [];
+        const items = keys
+            .map(k => this.#itemOfKey(k))
+            .filter((v): v is MusicItem => v !== undefined);
+        if (items.length === 0) {
+            return fail(404, '曲目已过期，请重新搜索');
+        }
+        const result = await this.#playlist.addMusicToLocalPlaylist(id, items);
+        return ok({
+            added: result.added,
+            duplicates: result.duplicates,
+            invalid: result.invalid,
+        });
+    }
+
+    async #playlistRemoveFromBody(body: Record<string, unknown>): Promise<LanHttpResponse> {
+        const id = typeof body.id === 'string' ? body.id : '';
+        if (!id) {
+            return fail(400, '缺少歌单 id');
+        }
+        const platform = body.platform;
+        const trackId = body.trackId;
+        if (typeof platform !== 'string' || typeof trackId !== 'string') {
+            return fail(400, '缺少 platform / trackId');
+        }
+        const result = await this.#playlist.removeMusicFromLocalPlaylist(id, {
+            platform,
+            id: trackId,
+        });
+        return ok({ removed: result.removed, missing: result.missing });
+    }
+
+    async #playlistCreateFromBody(body: Record<string, unknown>): Promise<LanHttpResponse> {
+        const title = typeof body.title === 'string' ? body.title.trim() : '';
+        if (!title) {
+            return fail(400, '缺少歌单名称');
+        }
+        const id = await this.#playlist.createLocalPlaylist({ title });
+        return ok({ id, title });
     }
 
     // —— 插件管理 ——

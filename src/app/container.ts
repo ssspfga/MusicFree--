@@ -68,9 +68,6 @@ export function assembleContainer(): void {
     const player = new Player({ pluginManager, config, mediaMeta });
     providePlayer(player);
 
-    // —— 局域网遥控台（分支版）：依赖 player + pluginManager + config；服务由 bootstrap 启动 ——
-    provideLan(new Lan({ player, pluginManager, config }));
-
     // —— history：仅依赖 config ——
     const history = new History({ config });
     provideHistory(history);
@@ -78,6 +75,9 @@ export function assembleContainer(): void {
     // —— playlist：依赖 config + errorLog（迁移 / 水合降级只留痕不提示）；setup() 由 bootstrap 调、跑迁移阶梯 ——
     const playlist = new Playlist({ config, errorLog });
     providePlaylist(playlist);
+
+    // —— 局域网遥控台（分支版）：依赖 player + pluginManager + config + playlist（歌单）；服务由 bootstrap 启动 ——
+    provideLan(new Lan({ player, pluginManager, config, playlist }));
 
     // —— lyric：依赖 config（自动搜索）+ player（切歌 / 进度 / 取初值）+ pluginManager（取词）+ mediaMeta（手动偏移）——
     const lyric = new Lyric({ config, player, pluginManager, mediaMeta });
