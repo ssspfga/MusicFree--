@@ -60,8 +60,8 @@ class LanKeepAliveService : Service() {
             if (now - lastReviveAttemptMs > REVIVE_COOLDOWN_MS) {
                 lastReviveAttemptMs = now
                 try {
-                    context.startActivity(
-                        Intent(context, MainActivity::class.java).apply {
+                    startActivity(
+                        Intent(this, MainActivity::class.java).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                             putExtra(LanBootReceiver.EXTRA_SILENT_START, true)
                         },
