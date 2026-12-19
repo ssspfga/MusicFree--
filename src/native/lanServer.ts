@@ -75,6 +75,24 @@ export const lanServer = {
             response.body,
         );
     },
+    /** 系统媒体音量（STREAM_MUSIC，0..1） */
+    getMediaVolume: (): Promise<number> =>
+        supported ? requireNative().getMediaVolume() : Promise.resolve(1),
+    /** 设置系统媒体音量（0..1）；非 Android 为 no-op */
+    setMediaVolume: (volume: number): Promise<void> =>
+        supported ? requireNative().setMediaVolume(volume) : Promise.resolve(),
+    /** 写「开机自启」标记到原生 SharedPreferences（开机广播接收器直接读） */
+    setBootAutoStart: (enabled: boolean): void => {
+        if (supported) {
+            requireNative().setBootAutoStart(enabled);
+        }
+    },
+    /** 遥控台保活前台服务（通知栏常驻，防空闲时进程被回收）；原生内部静默失败 */
+    setKeepAlive: (enabled: boolean): void => {
+        if (supported) {
+            requireNative().setKeepAlive(enabled);
+        }
+    },
     onRequest: (cb: (request: LanHttpRequest) => void): Unsubscribe => {
         if (!supported) {
             return () => {};

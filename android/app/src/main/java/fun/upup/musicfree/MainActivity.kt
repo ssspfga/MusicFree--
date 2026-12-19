@@ -2,6 +2,8 @@ package `fun`.upup.musicfree
 
 import android.content.Intent
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import com.facebook.react.ReactActivity
 import com.facebook.react.ReactActivityDelegate
 import com.facebook.react.defaults.DefaultNewArchitectureEntryPoint.fabricEnabled
@@ -9,6 +11,8 @@ import com.facebook.react.defaults.DefaultReactActivityDelegate
 import com.swmansion.rnscreens.fragment.restoration.RNScreensFragmentFactory
 import expo.modules.splashscreen.SplashScreenManager
 import `fun`.upup.musicfree.appWidget.WidgetIntents
+import `fun`.upup.musicfree.lan.LanBootReceiver
+import `fun`.upup.musicfree.lan.LanKeepAliveService
 
 class MainActivity : ReactActivity() {
 
@@ -18,6 +22,23 @@ class MainActivity : ReactActivity() {
     super.onCreate(savedInstanceState)
     // 重建（savedInstanceState 非空）时系统重发的是旧 Intent，不算新的入口
     if (savedInstanceState == null) WidgetIntents.markNowPlayingRequested(intent)
+    if (
+      savedInstanceState == null &&
+        intent?.getBooleanExtra(LanBootReceiver.EXTRA_SILENT_START, false) == true
+    ) {
+      // 开机静默拉起（局域网遥控分支）：先挂上保活前台服务，再把任务退回后台，不把界面弹给用户
+      intent.removeExtra(LanBootReceiver.EXTRA_SILENT_START)
+      LanKeepAliveService.start(this)
+      Handler(Looper.getMainLooper()).postDelayed(
+        {
+          try {
+            moveTaskToBack(true)
+          } catch (_: Exception) {
+          }
+        },
+        800L,
+      )
+    }
   }
 
   /**

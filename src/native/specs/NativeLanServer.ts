@@ -41,6 +41,14 @@ export interface Spec extends TurboModule {
         headersJson: string,
         body: string,
     ): void;
+    /** 系统媒体音量（STREAM_MUSIC 当前值 / 最大值，0..1） */
+    getMediaVolume(): Promise<number>;
+    /** 设置系统媒体音量（0..1，直接改 STREAM_MUSIC，无需运行时权限） */
+    setMediaVolume(volume: number): Promise<void>;
+    /** 写入「开机自启」标记（SharedPreferences；LanBootReceiver 开机时读，缺省 true） */
+    setBootAutoStart(enabled: boolean): void;
+    /** 启动 / 停止保活前台服务（通知栏常驻，避免空闲时进程被系统回收）；后台被拦截时静默失败 */
+    setKeepAlive(enabled: boolean): void;
     /** 收到请求；JS 必须在超时（原生 20 秒）前 respond */
     readonly onRequest: CodegenTypes.EventEmitter<LanHttpRequestEvent>;
 }

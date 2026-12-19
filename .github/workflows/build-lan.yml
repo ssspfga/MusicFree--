@@ -66,6 +66,38 @@ jobs:
         with:
           gradle-version: '9.4.1'
 
+      # C++ 编译（reanimated / skia / RN 等）占构建大半时间，用 ccache 缓存；缓存失败不影响构建
+      - name: Setup ccache
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v ccache > /dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq ccache > /dev/null
+          fi
+          ccache --version | head -n 1
+          {
+            echo "CCACHE_DIR=${HOME}/.ccache"
+            echo "CCACHE_BASEDIR=${GITHUB_WORKSPACE}"
+            echo "CCACHE_NOHASHDIR=true"
+            echo "CCACHE_COMPILERCHECK=string:ndk-27.1.12297006"
+            echo "CCACHE_MAXSIZE=3G"
+            echo "CCACHE_SLOPPINESS=pch_defines,time_macros"
+            echo "CCACHE_PCH_EXTSUM=true"
+            echo "CMAKE_C_COMPILER_LAUNCHER=ccache"
+            echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache"
+          } >> "$GITHUB_ENV"
+
+      - name: Restore ccache
+        id: ccache_restore
+        continue-on-error: true
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.ccache
+          key: ccache-lan-arm64-${{ github.sha }}
+          restore-keys: |
+            ccache-lan-arm64-
+
       - name: Install JS dependencies
         run: npm ci
 
@@ -80,6 +112,14 @@ jobs:
           src=$(ls android/app/build/outputs/apk/release/*.apk | head -n 1)
           cp "$src" dist/musicfree-lan.apk
           ls -lh dist
+
+      - name: Save ccache
+        if: success() && steps.ccache_restore.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.ccache
+          key: ccache-lan-arm64-${{ github.sha }}
 
       # artifact 配额满时可能失败：不挡后面的 Release 上传
       - name: Upload artifact

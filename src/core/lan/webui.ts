@@ -104,7 +104,7 @@ input[type=search],input[type=text]{flex:1}
       <button id="btnRate" class="ctl sm" title="倍速">1x</button>
     </div>
     <div class="volrow">
-      <span class="t">音量</span>
+      <span class="t">媒体音量</span>
       <input id="vol" type="range" min="0" max="100" step="1" value="100">
     </div>
   </section>
@@ -159,6 +159,7 @@ input[type=search],input[type=text]{flex:1}
   var state = null;
   var duration = 0;
   var seeking = false;
+  var volDragging = false;
   var coverUrl = '';
   var queueSig = '';
   var searchGroups = [];
@@ -246,6 +247,9 @@ input[type=search],input[type=text]{flex:1}
     $('dur').textContent = fmt(duration);
     $('btnRepeat').textContent = s.repeat === 'SHUFFLE' ? '随机' : (s.repeat === 'SINGLE' ? '单曲' : '列表');
     $('btnRate').textContent = (s.rate || 1) + 'x';
+    // 系统媒体音量（手机真实音量，含用户按硬件键调的）：拖动中不回写，避免滑块被抢回
+    var mv = typeof s.mediaVolume === 'number' ? s.mediaVolume : null;
+    if (!volDragging && mv !== null) { $('vol').value = Math.round(mv * 100); }
     var q = s.queue || [];
     var sig = q.length + '|' + s.index + '|' + (q.length ? q[q.length - 1].key : '');
     if (sig !== queueSig) { queueSig = sig; renderQueue(s); }
@@ -303,8 +307,15 @@ input[type=search],input[type=text]{flex:1}
     seeking = false;
     act('/api/seek', { position: pos });
   });
+  $('vol').addEventListener('input', function () {
+    volDragging = true;
+  });
   $('vol').addEventListener('change', function () {
-    act('/api/volume', { volume: this.value / 100 }, '音量 ' + this.value + '%');
+    var label = '媒体音量 ' + this.value + '%';
+    act('/api/volume', { volume: this.value / 100 }, label).then(function () {
+      volDragging = false;
+      setTimeout(poll, 200);
+    });
   });
 
   // ---------- 标签页 ----------

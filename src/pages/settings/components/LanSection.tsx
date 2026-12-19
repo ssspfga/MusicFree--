@@ -32,6 +32,11 @@ export function LanSection(): ReactElement | null {
                 label={t('settings.lan.enable')}
                 description={t('settings.lan.enableHint')}
             />
+            <SwitchRow
+                configKey="lan.autoStart"
+                label={t('settings.lan.autoStart')}
+                description={t('settings.lan.autoStartHint')}
+            />
             {status.urls.map(url => (
                 <ActionRow
                     key={url}

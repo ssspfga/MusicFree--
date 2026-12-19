@@ -4,7 +4,6 @@
  * 启动由 bootstrap 在 player.setup 之后调 start()；Android-only，其它平台为 no-op
  */
 import { appVersion } from '@/infra/device';
-import { audioEngine } from '@/native/audioEngine';
 import { lanServer } from '@/native/lanServer';
 import { mediaKey } from '@/utils/media';
 
@@ -160,7 +159,7 @@ export class Lan {
         }
         this.#started = true;
         this.#unsubConfig = this.#config.subscribe(
-            ['lan.enabled', 'lan.port'],
+            ['lan.enabled', 'lan.port', 'lan.autoStart'],
             () => {
                 this.#enqueue(() => this.#applyConfig());
             },
@@ -213,6 +212,8 @@ export class Lan {
     async #applyConfig(): Promise<void> {
         const enabled = this.#config.get('lan.enabled') ?? true;
         const port = this.#config.get('lan.port') ?? DEFAULT_PORT;
+        // 开机自启标记同步给原生（开机广播接收器直接读原生 SharedPreferences）
+        lanServer.setBootAutoStart(this.#config.get('lan.autoStart') ?? true);
         if (!enabled) {
             await this.#stopServer();
             return;
@@ -231,12 +232,15 @@ export class Lan {
             this.#running = true;
             this.#port = actual;
             this.#lastError = '';
+            // 遥控台活着就挂上保活前台服务（通知栏常驻）：不播歌、息屏闲置时进程也不会被系统回收
+            lanServer.setKeepAlive(true);
             await this.#refreshUrls();
         } catch (e) {
             this.#running = false;
             this.#port = 0;
             this.#urls = [];
             this.#lastError = errorMessage(e);
+            lanServer.setKeepAlive(false);
             if (this.#unsubRequest) {
                 this.#unsubRequest();
                 this.#unsubRequest = null;
@@ -251,6 +255,7 @@ export class Lan {
             this.#unsubRequest = null;
         }
         if (this.#running) {
+            lanServer.setKeepAlive(false);
             try {
                 await lanServer.stop();
             } catch {
@@ -422,7 +427,7 @@ export class Lan {
 
     // —— 播放控制实现 ——
 
-    #stateResponse(): LanHttpResponse {
+    async #stateResponse(): Promise<LanHttpResponse> {
         const current = this.#player.getCurrentMusic();
         const progress = this.#player.getProgress();
         const queue = this.#player.getQueue();
@@ -432,6 +437,13 @@ export class Lan {
         const shown = queue.slice(0, STATE_QUEUE_LIMIT);
         for (const item of shown) {
             this.#remember(item);
+        }
+        // 系统媒体音量（STREAM_MUSIC）：让网页滑块反映真实音量（含用户按硬件键调的）
+        let mediaVolume: number | null = null;
+        try {
+            mediaVolume = await lanServer.getMediaVolume();
+        } catch {
+            mediaVolume = null;
         }
         return ok({
             version: appVersion,
@@ -446,6 +458,7 @@ export class Lan {
             repeat: this.#player.getRepeatMode(),
             rate: this.#player.getPlaybackRate(),
             quality: this.#player.getPreferredQuality(),
+            mediaVolume,
         });
     }
 
@@ -502,7 +515,8 @@ export class Lan {
             return fail(400, '缺少 volume');
         }
         const volume = clamp(body.volume, 0, 1);
-        await audioEngine.setVolume(volume);
+        // 改的是系统媒体音量（STREAM_MUSIC），不是 App 内部播放器音量
+        await lanServer.setMediaVolume(volume);
         return ok({ volume });
     }
 

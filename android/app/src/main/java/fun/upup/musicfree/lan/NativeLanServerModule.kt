@@ -1,5 +1,7 @@
 package `fun`.upup.musicfree.lan
 
+import android.content.Context
+import android.media.AudioManager
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -46,6 +48,7 @@ class NativeLanServerModule(reactContext: ReactApplicationContext) : NativeLanSe
             })
             val actualPort = s.start()
             server = s
+            LanRuntime.jsAlive = true
             promise.resolve(actualPort)
         } catch (e: Exception) {
             promise.reject("E_LAN_START", e.message ?: "failed to start lan server", e)
@@ -91,6 +94,50 @@ class NativeLanServerModule(reactContext: ReactApplicationContext) : NativeLanSe
         )
     }
 
+    /** 系统媒体音量（STREAM_MUSIC）：当前值 / 最大值 → 0..1 */
+    override fun getMediaVolume(promise: Promise) {
+        try {
+            val am = audioManager()
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val cur = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+            promise.resolve(if (max > 0) cur.toDouble() / max else 0.0)
+        } catch (e: Exception) {
+            promise.reject("E_LAN_VOLUME", e.message ?: "failed to read media volume", e)
+        }
+    }
+
+    /** 设置系统媒体音量（STREAM_MUSIC，无需运行时权限）；音量档位按系统最大值取整 */
+    override fun setMediaVolume(volume: Double, promise: Promise) {
+        try {
+            val am = audioManager()
+            val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            if (max <= 0) {
+                promise.reject("E_LAN_VOLUME", "music stream unavailable")
+                return
+            }
+            val target = Math.round(volume.coerceIn(0.0, 1.0) * max).toInt().coerceIn(0, max)
+            am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+            promise.resolve(null)
+        } catch (e: Exception) {
+            promise.reject("E_LAN_VOLUME", e.message ?: "failed to set media volume", e)
+        }
+    }
+
+    override fun setBootAutoStart(enabled: Boolean) {
+        LanPrefs.setAutoStartEnabled(reactApplicationContext, enabled)
+    }
+
+    override fun setKeepAlive(enabled: Boolean) {
+        if (enabled) {
+            LanKeepAliveService.start(reactApplicationContext)
+        } else {
+            LanKeepAliveService.stop(reactApplicationContext)
+        }
+    }
+
+    private fun audioManager(): AudioManager =
+        reactApplicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
     override fun invalidate() {
         stopServer()
         super.invalidate()
@@ -99,6 +146,7 @@ class NativeLanServerModule(reactContext: ReactApplicationContext) : NativeLanSe
     private fun stopServer() {
         val current = server
         server = null
+        LanRuntime.jsAlive = false
         try {
             current?.stop()
         } catch (_: Exception) {

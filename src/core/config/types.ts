@@ -170,6 +170,8 @@ export interface ConfigSchema {
     'lan.port': number;
     /** 访问口令；空串 = 不校验（仅限局域网） */
     'lan.token': string;
+    /** 开机自动启动遥控台（开机广播静默拉起，需系统「自启动」权限；默认开） */
+    'lan.autoStart': boolean;
 }
 
 export type ConfigKey = keyof ConfigSchema;
@@ -253,6 +255,7 @@ export const configDefaults: Partial<ConfigSchema> = {
     'lan.enabled': true,
     'lan.port': 8765,
     'lan.token': '',
+    'lan.autoStart': true,
 };
 
 /** 音效的 10 段图形均衡曲线：10 个有限数（值域由 core/audioEffect 读回时夹紧） */
@@ -379,6 +382,7 @@ export const configRules = {
     'lan.enabled': isBoolean,
     'lan.port': integerInRange(1024, 65535),
     'lan.token': isString,
+    'lan.autoStart': isBoolean,
 } satisfies {
     [K in ConfigKey]: (value: unknown) => value is ConfigSchema[K];
 };

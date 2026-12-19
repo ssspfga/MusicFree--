@@ -12,6 +12,9 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- 局域网遥控分支：开机自启（接收 BOOT_COMPLETED）+ 保活前台服务（specialUse） -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
     <!-- 浏览准入要核对车机端的签名与系统属性，须能看到这些包 -->
     <queries>
@@ -190,5 +193,27 @@
         android:enabled="true"
         android:exported="false"
         android:foregroundServiceType="dataSync" />
+
+      <!-- 局域网遥控分支：遥控台保活前台服务（specialUse，无时长上限） -->
+      <service
+        android:name=".lan.LanKeepAliveService"
+        android:enabled="true"
+        android:exported="false"
+        android:foregroundServiceType="specialUse">
+        <property
+          android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+          android:value="LAN remote control HTTP server" />
+      </service>
+
+      <!-- 局域网遥控分支：开机自启广播（是否启用由 lan.autoStart 决定） -->
+      <receiver
+        android:name=".lan.LanBootReceiver"
+        android:enabled="true"
+        android:exported="true">
+        <intent-filter>
+          <action android:name="android.intent.action.BOOT_COMPLETED" />
+          <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+        </intent-filter>
+      </receiver>
     </application>
 </manifest>

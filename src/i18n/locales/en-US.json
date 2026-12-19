@@ -1907,7 +1907,9 @@
             "copyHint": "Tap to copy",
             "copied": "Address copied",
             "noAddress": "No LAN address found: connect to Wi-Fi first",
-            "failed": "Server not running: {error}"
+            "failed": "Server not running: {error}",
+            "autoStart": "Start on boot",
+            "autoStartHint": "Starts the remote panel in the background after the phone reboots (no UI shown). Requires the system “Autostart” permission for this app. When idle, an ongoing “LAN remote” notification keeps the service alive; manage it in the app's notification settings."
         },
         "playlist": {
             "section": "Playlists & history",
