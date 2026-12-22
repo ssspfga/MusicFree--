@@ -75,6 +75,7 @@ input[type=text],input[type=search]{flex:1;cursor:text}
 .plhead{margin-bottom:6px}
 .backbtn{height:36px;padding:0 12px;font-size:13px;border-radius:10px}
 .pltitle{font-size:16px;font-weight:600;margin:6px 2px 2px}
+.plactions{display:flex;gap:8px;flex-wrap:wrap;margin:6px 2px 6px}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:flex-end;justify-content:center;z-index:8}
 .modal.show{display:flex}
 .sheet{background:#161b24;border:1px solid #222b3a;border-radius:16px 16px 0 0;width:100%;max-width:760px;max-height:72vh;overflow:auto;padding:14px 14px 22px}
@@ -159,6 +160,11 @@ input[type=text],input[type=search]{flex:1;cursor:text}
         <button id="plBack" class="mini backbtn">← 返回歌单列表</button>
       </div>
       <div id="plDetailTitle" class="pltitle"></div>
+      <div id="plDetailActions" class="plactions">
+        <button id="plRename" class="mini">歌单改名</button>
+        <button id="plDesc" class="mini">改简介</button>
+        <button id="plDelete" class="mini danger">删除歌单</button>
+      </div>
       <div id="plDetailMsg" class="msg"></div>
       <div id="plDetailList" class="list"></div>
     </div>
@@ -406,7 +412,7 @@ input[type=text],input[type=search]{flex:1;cursor:text}
           + (it.artwork ? '<img class="thumb" loading="lazy" src="' + esc(it.artwork) + '" alt="">' : '<div class="thumb ph">♪</div>')
           + '<div class="grow"><div class="t1">' + esc(it.title) + '</div><div class="t2">' + esc(it.artist) + (it.album ? ' · ' + esc(it.album) : '') + ' · ' + fmt(it.duration || 0) + '</div></div>'
           + '<button class="mini" data-addpl="' + g + ':' + i + '" title="加入歌单">歌单</button>'
-          + '<button class="mini" data-next="' + g + ':' + i + '" title="下一首播放">＋</button>'
+          + '<button class="mini" data-next="' + g + ':' + i + '" title="下一首播放（先加的排前面）">下一首</button>'
           + '</div>';
       }
     }
@@ -427,7 +433,7 @@ input[type=text],input[type=search]{flex:1;cursor:text}
       var pair = t.getAttribute('data-next').split(':');
       var gi = parseInt(pair[0], 10), ii = parseInt(pair[1], 10);
       var item = searchGroups[gi] && searchGroups[gi].items[ii];
-      if (item) act('/api/enqueueNext', { key: item.key }, '已加入下一首');
+      if (item) act('/api/enqueueNext', { key: item.key }, '已加入下一首播放');
       return;
     }
     var row = t;
@@ -593,8 +599,14 @@ input[type=text],input[type=search]{flex:1;cursor:text}
       }
       plDetail = r;
       var total = r.total || 0;
+      var isFav = r.playlist.kind === 'favorite';
+      $('plRename').style.display = isFav ? 'none' : 'inline-block';
+      $('plDelete').style.display = isFav ? 'none' : 'inline-block';
       $('plDetailTitle').textContent = r.playlist.title + '（' + total + ' 首）';
-      $('plDetailMsg').textContent = (r.items && r.items.length < total) ? ('仅显示前 ' + r.items.length + ' 首，共 ' + total + ' 首') : '';
+      var info = [];
+      if (r.playlist.description) info.push(r.playlist.description);
+      if (r.items && r.items.length < total) info.push('仅显示前 ' + r.items.length + ' 首，共 ' + total + ' 首');
+      $('plDetailMsg').textContent = info.join(' · ');
       renderPlaylistDetail(r);
     }).catch(function (e) {
       $('plDetailTitle').textContent = '歌单读取失败';
@@ -610,6 +622,7 @@ input[type=text],input[type=search]{flex:1;cursor:text}
         + '<div class="num">' + (i + 1) + '</div>'
         + (it.artwork ? '<img class="thumb" loading="lazy" src="' + esc(it.artwork) + '" alt="">' : '<div class="thumb ph">♪</div>')
         + '<div class="grow"><div class="t1">' + esc(it.title) + '</div><div class="t2">' + esc(it.artist) + (it.album ? ' · ' + esc(it.album) : '') + ' · ' + fmt(it.duration || 0) + '</div></div>'
+        + '<button class="mini" data-plnext="' + i + '" title="下一首播放（先加的排前面）">下一首</button>'
         + '<button class="mini danger" data-plrm="' + i + '" title="移出歌单">✕</button>'
         + '</div>';
     }
@@ -622,8 +635,50 @@ input[type=text],input[type=search]{flex:1;cursor:text}
     openPlaylistDetail(row.getAttribute('data-plid'));
   });
   $('plBack').onclick = showPlaylistList;
+  $('plRename').onclick = function () {
+    if (!plDetail || !plCurrentId) return;
+    var cur = plDetail.playlist.title || '';
+    var name = window.prompt('新的歌单名称：', cur);
+    if (name === null) return;
+    name = name.trim();
+    if (!name || name === cur) return;
+    var pid = plCurrentId;
+    api('/api/playlists/update', 'POST', { id: pid, title: name }).then(function (r) {
+      if (r && r.ok) { toast('已改名：' + name); if (plCurrentId === pid) openPlaylistDetail(pid); }
+      else toast('改名失败：' + ((r && r.error) || '未知错误'));
+    }).catch(function (e) { toast('改名失败：' + (e && e.message ? e.message : e)); });
+  };
+  $('plDesc').onclick = function () {
+    if (!plDetail || !plCurrentId) return;
+    var cur = plDetail.playlist.description || '';
+    var desc = window.prompt('歌单简介（留空则清空）：', cur);
+    if (desc === null) return;
+    desc = desc.trim();
+    if (desc === cur) return;
+    var pid = plCurrentId;
+    api('/api/playlists/update', 'POST', { id: pid, description: desc }).then(function (r) {
+      if (r && r.ok) { toast(desc ? '简介已更新' : '简介已清空'); if (plCurrentId === pid) openPlaylistDetail(pid); }
+      else toast('修改失败：' + ((r && r.error) || '未知错误'));
+    }).catch(function (e) { toast('修改失败：' + (e && e.message ? e.message : e)); });
+  };
+  $('plDelete').onclick = function () {
+    if (!plDetail || !plCurrentId) return;
+    var title = plDetail.playlist.title || '';
+    if (!window.confirm('删除歌单「' + title + '」？歌单里的歌曲不会被删除。')) return;
+    var pid = plCurrentId;
+    api('/api/playlists/delete', 'POST', { id: pid }).then(function (r) {
+      if (r && r.ok) { toast('已删除歌单：' + title); showPlaylistList(); }
+      else toast('删除失败：' + ((r && r.error) || '未知错误'));
+    }).catch(function (e) { toast('删除失败：' + (e && e.message ? e.message : e)); });
+  };
   $('plDetailList').addEventListener('click', function (e) {
     var t = e.target;
+    if (t && t.getAttribute && t.getAttribute('data-plnext') !== null) {
+      var nIdx = parseInt(t.getAttribute('data-plnext'), 10);
+      var nItem = plDetail && plDetail.items ? plDetail.items[nIdx] : null;
+      if (nItem) act('/api/enqueueNext', { key: nItem.key }, '已加入下一首播放');
+      return;
+    }
     if (t && t.getAttribute && t.getAttribute('data-plrm') !== null) {
       var idx = parseInt(t.getAttribute('data-plrm'), 10);
       var it = plDetail && plDetail.items ? plDetail.items[idx] : null;

@@ -143,6 +143,8 @@ export class Lan {
     #unsubRequest: (() => void) | null = null;
     #unsubConfig: (() => void) | null = null;
     readonly #items = new Map<string, MusicItem>();
+    /** 「下一首播放」队列（FIFO）：经局域网加入的待插播曲目 key，先加的先播 */
+    #nextFifo: string[] = [];
     readonly #listeners = new Set<() => void>();
     /** 串行化 start / stop / 配置变更，避免并发重启打架 */
     #chain: Promise<void> = Promise.resolve();
@@ -371,6 +373,7 @@ export class Lan {
             case 'POST /api/queue/remove':
                 return this.#queueRemoveFromBody(body);
             case 'POST /api/queue/clear':
+                this.#nextFifo = [];
                 await this.#player.clearQueue();
                 return ok();
 
@@ -389,6 +392,10 @@ export class Lan {
                 return this.#playlistRemoveFromBody(body);
             case 'POST /api/playlists/create':
                 return this.#playlistCreateFromBody(body);
+            case 'POST /api/playlists/update':
+                return this.#playlistUpdateFromBody(body);
+            case 'POST /api/playlists/delete':
+                return this.#playlistDeleteFromBody(body);
 
             // —— 插件管理 ——
             case 'GET /api/plugins':
@@ -493,6 +500,7 @@ export class Lan {
         if (queue && queue.length > 0) {
             // 给了队列（歌单内点歌）：整张列表替掉队列并从该曲起播
             await this.#player.replaceQueueAndPlay(item, queue);
+            this.#nextFifo = [];
             return ok({ playing: slimOf(item), replaced: true });
         }
         // 不给队列（搜索结果点歌 / 队列内点歌）：只播这一首——不在队列则插入队列再播，
@@ -551,14 +559,42 @@ export class Lan {
 
     async #enqueueNextFromBody(body: Record<string, unknown>): Promise<LanHttpResponse> {
         const keys = Array.isArray(body.keys) ? body.keys : [body.key];
-        const items = keys
+        const fresh = keys
             .map(k => this.#itemOfKey(k))
             .filter((v): v is MusicItem => v !== undefined);
-        if (items.length === 0) {
+        if (fresh.length === 0) {
             return fail(404, '曲目已过期，请重新搜索');
         }
-        await this.#player.enqueueNext(items);
-        return ok({ added: items.length });
+        // 先添加的先播（FIFO）：player.enqueueNext 是「插到当前曲之后」，连续调用会变成后加的先播；
+        // 所以每次把「上一批还没播到的」按原顺序带上，再跟新加的拼成一个批次一起插到当前曲之后
+        const queue = this.#player.getQueue();
+        const currentIndex = this.#player.getCurrentIndex();
+        const posByKey = new Map<string, number>();
+        queue.forEach((it, i) => posByKey.set(mediaKey(it), i));
+        const freshKeySet = new Set(fresh.map(mediaKey));
+        const pendingKeys: string[] = [];
+        const pendingItems: MusicItem[] = [];
+        if (currentIndex >= 0) {
+            for (const k of this.#nextFifo) {
+                const pos = posByKey.get(k);
+                if (pos === undefined || pos <= currentIndex) {
+                    continue; // 已播过 / 已不在队列
+                }
+                if (freshKeySet.has(k)) {
+                    continue; // 重复点击：按本次点击重新排到末尾
+                }
+                const item = this.#itemOfKey(k);
+                if (!item) {
+                    continue;
+                }
+                pendingKeys.push(k);
+                pendingItems.push(item);
+            }
+        }
+        const batch = [...pendingItems, ...fresh];
+        await this.#player.enqueueNext(batch);
+        this.#nextFifo = [...pendingKeys, ...fresh.map(mediaKey)];
+        return ok({ added: fresh.length, pending: this.#nextFifo.length });
     }
 
     async #queueRemoveFromBody(body: Record<string, unknown>): Promise<LanHttpResponse> {
@@ -647,6 +683,7 @@ export class Lan {
                 kind: detail.kind,
                 musicCount: detail.musicCount,
                 artwork: detail.artwork ?? '',
+                description: detail.description ?? '',
             },
             items,
             total: detail.musicList.length,
@@ -701,6 +738,50 @@ export class Lan {
         }
         const id = await this.#playlist.createLocalPlaylist({ title });
         return ok({ id, title });
+    }
+
+    /** 修改歌单：改名 / 改简介（传 description: null 或空串 = 清空简介；「我喜欢」不允许改名，由 core 拒绝） */
+    async #playlistUpdateFromBody(body: Record<string, unknown>): Promise<LanHttpResponse> {
+        const id = typeof body.id === 'string' ? body.id : '';
+        if (!id) {
+            return fail(400, '缺少歌单 id');
+        }
+        const patch: { title?: string; description?: string | null } = {};
+        if (typeof body.title === 'string') {
+            const title = body.title.trim();
+            if (!title) {
+                return fail(400, '歌单名称不能为空');
+            }
+            patch.title = title;
+        }
+        if (body.description === null) {
+            patch.description = null;
+        } else if (typeof body.description === 'string') {
+            const desc = body.description.trim();
+            patch.description = desc === '' ? null : desc;
+        }
+        if (patch.title === undefined && patch.description === undefined) {
+            return fail(400, '没有要修改的内容');
+        }
+        try {
+            await this.#playlist.updateLocalPlaylist(id, patch);
+        } catch (e) {
+            return fail(400, `修改失败：${errorMessage(e)}`);
+        }
+        return ok({ id });
+    }
+
+    /** 删除歌单（「我喜欢」受保护，不能删） */
+    async #playlistDeleteFromBody(body: Record<string, unknown>): Promise<LanHttpResponse> {
+        const id = typeof body.id === 'string' ? body.id : '';
+        if (!id) {
+            return fail(400, '缺少歌单 id');
+        }
+        const result = await this.#playlist.removeLocalPlaylists([id]);
+        if (result.removed === 0) {
+            return fail(400, result.protectedSkipped > 0 ? '这个歌单不能删除' : '歌单不存在');
+        }
+        return ok({ removed: result.removed });
     }
 
     // —— 插件管理 ——
