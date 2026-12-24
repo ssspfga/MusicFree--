@@ -14,7 +14,7 @@ import { LAN_WEBUI_HTML } from './webui';
 import type { IConfig } from '@/core/config';
 import type { IPlayer } from '@/core/player';
 import type { IPlaylist } from '@/core/playlist';
-import type { IPluginManager } from '@/core/plugin';
+import type { IPluginManager, Plugin } from '@/core/plugin';
 import type { LanHttpRequest, LanHttpResponse } from '@/native/lanServer';
 import type { MediaType, MusicItem, QualityKey } from '@/types';
 
@@ -381,6 +381,10 @@ export class Lan {
             case 'POST /api/search':
                 return this.#searchFromBody(body);
 
+            // —— 导入单曲 / 导入歌单（插件 importMusicItem / importPlaylist）——
+            case 'POST /api/import':
+                return this.#importFromBody(body);
+
             // —— 歌单（MusicFree 本地歌单）——
             case 'GET /api/playlists':
                 return this.#playlistsResponse();
@@ -651,6 +655,76 @@ export class Lan {
         return ok({ groups });
     }
 
+    // —— 导入（单曲 / 歌单）——
+
+    async #importFromBody(body: Record<string, unknown>): Promise<LanHttpResponse> {
+        const kind = body.kind === 'playlist' ? 'playlist' : 'music';
+        const url = typeof body.url === 'string' ? body.url.trim() : '';
+        if (!url) {
+            return fail(400, '缺少要导入的链接');
+        }
+        const methodName = kind === 'music' ? 'importMusicItem' : 'importPlaylist';
+        const wanted = typeof body.platform === 'string' ? body.platform.trim() : '';
+        let plugins = this.#pluginManager
+            .getOrder()
+            .map(platform => this.#pluginManager.getByPlatform(platform))
+            .filter(
+                (p): p is Plugin =>
+                    p !== undefined &&
+                    this.#pluginManager.isEnabled(p.platform) &&
+                    p.supportedMethods.has(methodName),
+            );
+        if (wanted) {
+            plugins = plugins.filter(p => p.platform === wanted);
+            if (plugins.length === 0) {
+                return fail(400, `插件「${wanted}」未启用或不支持该导入`);
+            }
+        }
+        if (plugins.length === 0) {
+            return fail(400, '没有支持该导入的已启用插件');
+        }
+        if (plugins.length > 1 && !wanted) {
+            return fail(400, '有多个插件支持导入，请先选择来源插件');
+        }
+        const plugin = plugins[0];
+        if (!plugin) {
+            return fail(400, '没有支持该导入的已启用插件');
+        }
+        try {
+            await plugin.load();
+        } catch {
+            // 加载失败由下面的 state 判定统一拦
+        }
+        if (plugin.state !== 'ready') {
+            return fail(400, `插件「${plugin.platform}」不可用（加载失败）`);
+        }
+        try {
+            if (kind === 'music') {
+                const item = await withTimeout(
+                    plugin.methods.importMusicItem(url),
+                    SEARCH_TIMEOUT_MS,
+                );
+                if (!item) {
+                    return fail(400, '没有解析到单曲（链接不对或插件不支持）');
+                }
+                return ok({ items: [this.#slimOf(item)] });
+            }
+            const list = await withTimeout(
+                plugin.methods.importPlaylist(url),
+                SEARCH_TIMEOUT_MS,
+            );
+            const items = Array.isArray(list) ? list : [];
+            if (items.length === 0) {
+                return fail(400, '没有解析到歌单曲目（链接不对或插件不支持）');
+            }
+            const shown = items.slice(0, STATE_QUEUE_LIMIT);
+            const slims = shown.map(item => this.#slimOf(item));
+            return ok({ items: slims, total: items.length });
+        } catch (e) {
+            return fail(400, `导入失败：${errorMessage(e)}`);
+        }
+    }
+
     // —— 歌单（MusicFree 本地歌单：含「我喜欢」）——
 
     #playlistsResponse(): LanHttpResponse {
@@ -800,6 +874,8 @@ export class Lan {
                 p.supportedMethods.has('search') &&
                 (p.supportedSearchTypes === undefined ||
                     p.supportedSearchTypes.includes('music' as MediaType)),
+            importMusic: p.supportedMethods.has('importMusicItem'),
+            importPlaylist: p.supportedMethods.has('importPlaylist'),
         }));
     }
 

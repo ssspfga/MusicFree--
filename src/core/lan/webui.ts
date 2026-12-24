@@ -80,7 +80,11 @@ input[type=text],input[type=search]{flex:1;cursor:text}
 .modal.show{display:flex}
 .sheet{background:#161b24;border:1px solid #222b3a;border-radius:16px 16px 0 0;width:100%;max-width:760px;max-height:72vh;overflow:auto;padding:14px 14px 22px}
 .empty{color:#5d6b82;font-size:13px;padding:18px 4px;text-align:center}
-.btwn{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.btwn{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.dlgbtns{display:flex;gap:10px;justify-content:flex-end;margin-top:4px}
+.dlgbtns button{height:38px;padding:0 18px;border-radius:10px;border:0;background:#2b4f9e;color:#fff;font-size:14px;cursor:pointer}
+.dlgbtns button.ghost{background:#1e2634;color:#c9d3e3;border:1px solid #2b3446}
+#dlgInput,#impUrl,#impPlugin{width:100%;margin-bottom:10px}
 .prow{display:flex;align-items:center;gap:6px;padding:9px 6px;border-radius:10px}
 .prow .v{color:#9db7e8;font-size:11px}
 .toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%) translateY(20px);opacity:0;transition:all .2s;background:#233049;color:#fff;padding:9px 16px;border-radius:99px;font-size:13px;max-width:88vw;text-align:center;pointer-events:none;z-index:9}
@@ -151,7 +155,11 @@ input[type=text],input[type=search]{flex:1;cursor:text}
     <div id="plListView">
       <div class="btwn">
         <span id="plInfo" class="msg"></span>
-        <button id="btnNewPlaylist" class="mini">新建歌单</button>
+        <span class="plactions" style="margin:0">
+          <button id="btnNewPlaylist" class="mini">新建歌单</button>
+          <button id="btnImportMusic" class="mini">导入单曲</button>
+          <button id="btnImportPlaylist" class="mini">导入歌单</button>
+        </span>
       </div>
       <div id="plList" class="list"></div>
     </div>
@@ -182,6 +190,29 @@ input[type=text],input[type=search]{flex:1;cursor:text}
     <div id="plugins" class="list"></div>
   </section>
 </main>
+<div id="dlg" class="modal">
+  <div class="sheet">
+    <div class="btwn"><b id="dlgTitle"></b></div>
+    <div id="dlgText" class="msg" style="margin:8px 2px"></div>
+    <input id="dlgInput" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <div class="dlgbtns">
+      <button id="dlgCancel" class="ghost">取消</button>
+      <button id="dlgOk">确定</button>
+    </div>
+  </div>
+</div>
+<div id="importDlg" class="modal">
+  <div class="sheet">
+    <div class="btwn"><b id="impTitle">导入</b><button id="impClose" class="mini">关闭</button></div>
+    <div id="impMsg" class="msg" style="margin:8px 2px"></div>
+    <select id="impPlugin"></select>
+    <input id="impUrl" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <div class="dlgbtns">
+      <button id="impCancel" class="ghost">取消</button>
+      <button id="impGo">解析</button>
+    </div>
+  </div>
+</div>
 <div id="plPicker" class="modal">
   <div class="sheet">
     <div class="btwn"><b>加入歌单</b><button id="plPickerClose" class="mini">关闭</button></div>
@@ -243,13 +274,12 @@ input[type=text],input[type=search]{flex:1;cursor:text}
     if (body !== undefined) opts.body = JSON.stringify(body);
     return fetch(path, opts).then(function (r) {
       if (r.status === 401) {
-        var t = window.prompt('这台播放机设置了访问口令，请输入：');
-        if (t !== null) {
+        return askInput('需要访问口令', '', '输入访问口令').then(function (t) {
+          if (t === null || !t.trim()) throw new Error('需要口令');
           token = t.trim();
           localStorage.setItem('lan_token', token);
           return api(path, method, body);
-        }
-        throw new Error('需要口令');
+        });
       }
       return r.json().then(function (j) { return j; }, function () { return { ok: false, error: 'HTTP ' + r.status }; });
     });
@@ -466,9 +496,11 @@ input[type=text],input[type=search]{flex:1;cursor:text}
     if (item) act('/api/play', { key: item.key }, '播放：' + item.title);
   });
   $('btnClearQueue').onclick = function () {
-    if (!window.confirm('清空播放队列并停止播放？')) return;
-    queueSig = '';
-    act('/api/queue/clear', {}, '已清空');
+    askConfirm('清空队列', '清空播放队列并停止播放？', '清空').then(function (ok) {
+      if (!ok) return;
+      queueSig = '';
+      act('/api/queue/clear', {}, '已清空');
+    });
   };
 
   // ---------- 插件 ----------
@@ -531,8 +563,11 @@ input[type=text],input[type=search]{flex:1;cursor:text}
     } else if (t.getAttribute('data-del') !== null) {
       i = parseInt(t.getAttribute('data-del'), 10);
       var p3 = pluginsCache[i];
-      if (p3 && window.confirm('卸载插件 ' + p3.platform + '？')) {
-        act('/api/plugins/uninstall', { platform: p3.platform }, '已卸载 ' + p3.platform).then(function () { setTimeout(loadPlugins, 300); });
+      if (p3) {
+        askConfirm('卸载插件', '卸载插件 ' + p3.platform + '？', '卸载').then(function (ok) {
+          if (!ok) return;
+          act('/api/plugins/uninstall', { platform: p3.platform }, '已卸载 ' + p3.platform).then(function () { setTimeout(loadPlugins, 300); });
+        });
       }
     }
   });
@@ -638,38 +673,42 @@ input[type=text],input[type=search]{flex:1;cursor:text}
   $('plRename').onclick = function () {
     if (!plDetail || !plCurrentId) return;
     var cur = plDetail.playlist.title || '';
-    var name = window.prompt('新的歌单名称：', cur);
-    if (name === null) return;
-    name = name.trim();
-    if (!name || name === cur) return;
-    var pid = plCurrentId;
-    api('/api/playlists/update', 'POST', { id: pid, title: name }).then(function (r) {
-      if (r && r.ok) { toast('已改名：' + name); if (plCurrentId === pid) openPlaylistDetail(pid); }
-      else toast('改名失败：' + ((r && r.error) || '未知错误'));
-    }).catch(function (e) { toast('改名失败：' + (e && e.message ? e.message : e)); });
+    askInput('歌单改名', cur, '新的歌单名称').then(function (name) {
+      if (name === null) return;
+      name = name.trim();
+      if (!name || name === cur) return;
+      var pid = plCurrentId;
+      api('/api/playlists/update', 'POST', { id: pid, title: name }).then(function (r) {
+        if (r && r.ok) { toast('已改名：' + name); if (plCurrentId === pid) openPlaylistDetail(pid); }
+        else toast('改名失败：' + ((r && r.error) || '未知错误'));
+      }).catch(function (e) { toast('改名失败：' + (e && e.message ? e.message : e)); });
+    });
   };
   $('plDesc').onclick = function () {
     if (!plDetail || !plCurrentId) return;
     var cur = plDetail.playlist.description || '';
-    var desc = window.prompt('歌单简介（留空则清空）：', cur);
-    if (desc === null) return;
-    desc = desc.trim();
-    if (desc === cur) return;
-    var pid = plCurrentId;
-    api('/api/playlists/update', 'POST', { id: pid, description: desc }).then(function (r) {
-      if (r && r.ok) { toast(desc ? '简介已更新' : '简介已清空'); if (plCurrentId === pid) openPlaylistDetail(pid); }
-      else toast('修改失败：' + ((r && r.error) || '未知错误'));
-    }).catch(function (e) { toast('修改失败：' + (e && e.message ? e.message : e)); });
+    askInput('修改歌单简介', cur, '留空则清空简介').then(function (desc) {
+      if (desc === null) return;
+      desc = desc.trim();
+      if (desc === cur) return;
+      var pid = plCurrentId;
+      api('/api/playlists/update', 'POST', { id: pid, description: desc }).then(function (r) {
+        if (r && r.ok) { toast(desc ? '简介已更新' : '简介已清空'); if (plCurrentId === pid) openPlaylistDetail(pid); }
+        else toast('修改失败：' + ((r && r.error) || '未知错误'));
+      }).catch(function (e) { toast('修改失败：' + (e && e.message ? e.message : e)); });
+    });
   };
   $('plDelete').onclick = function () {
     if (!plDetail || !plCurrentId) return;
     var title = plDetail.playlist.title || '';
-    if (!window.confirm('删除歌单「' + title + '」？歌单里的歌曲不会被删除。')) return;
-    var pid = plCurrentId;
-    api('/api/playlists/delete', 'POST', { id: pid }).then(function (r) {
-      if (r && r.ok) { toast('已删除歌单：' + title); showPlaylistList(); }
-      else toast('删除失败：' + ((r && r.error) || '未知错误'));
-    }).catch(function (e) { toast('删除失败：' + (e && e.message ? e.message : e)); });
+    askConfirm('删除歌单', '删除歌单「' + title + '」？歌单里的歌曲不会被删除。', '删除').then(function (ok) {
+      if (!ok) return;
+      var pid = plCurrentId;
+      api('/api/playlists/delete', 'POST', { id: pid }).then(function (r) {
+        if (r && r.ok) { toast('已删除歌单：' + title); showPlaylistList(); }
+        else toast('删除失败：' + ((r && r.error) || '未知错误'));
+      }).catch(function (e) { toast('删除失败：' + (e && e.message ? e.message : e)); });
+    });
   };
   $('plDetailList').addEventListener('click', function (e) {
     var t = e.target;
@@ -702,14 +741,15 @@ input[type=text],input[type=search]{flex:1;cursor:text}
     act('/api/play', { key: item.key, queue: keys }, '播放：' + item.title);
   });
   $('btnNewPlaylist').onclick = function () {
-    var name = window.prompt('新歌单名称：');
-    if (name === null) return;
-    name = name.trim();
-    if (!name) return;
-    api('/api/playlists/create', 'POST', { title: name }).then(function (r) {
-      if (r && r.ok) { toast('已新建歌单：' + (r.title || name)); loadPlaylists(); }
-      else toast('新建失败：' + ((r && r.error) || '未知错误'));
-    }).catch(function (e) { toast('新建失败：' + (e && e.message ? e.message : e)); });
+    askInput('新建歌单', '', '歌单名称').then(function (name) {
+      if (name === null) return;
+      name = name.trim();
+      if (!name) { toast('歌单名称不能为空'); return; }
+      api('/api/playlists/create', 'POST', { title: name }).then(function (r) {
+        if (r && r.ok) { toast('已新建歌单：' + (r.title || name)); loadPlaylists(); }
+        else toast('新建失败：' + ((r && r.error) || '未知错误'));
+      }).catch(function (e) { toast('新建失败：' + (e && e.message ? e.message : e)); });
+    });
   };
 
   // 加入歌单选择器
@@ -761,11 +801,108 @@ input[type=text],input[type=search]{flex:1;cursor:text}
   $('plPicker').addEventListener('click', function (e) { if (e.target === this) closePlPicker(); });
   $('plNewBtn').onclick = function () {
     var name = $('plNewName').value.trim();
-    if (!name) { $('plPickerSub').textContent = '先输入新歌单名称'; return; }
+    if (!name) { $('plPickerSub').textContent = '先输入新歌单名称'; toast('先输入新歌单名称'); return; }
     api('/api/playlists/create', 'POST', { title: name }).then(function (r) {
       if (r && r.ok && r.id) addToPlaylist(r.id, r.title || name);
       else toast('新建失败：' + ((r && r.error) || '未知错误'));
     }).catch(function (e) { toast('新建失败：' + (e && e.message ? e.message : e)); });
+  };
+
+  // ---------- 页内对话框（代替 window.prompt / confirm：部分手机浏览器 / WebView 会拦掉原生弹窗）----------
+  var dlgResolve = null;
+  function openDlg(opts) {
+    return new Promise(function (resolve) {
+      dlgResolve = resolve;
+      $('dlgTitle').textContent = opts.title || '';
+      $('dlgText').textContent = opts.text || '';
+      $('dlgText').style.display = opts.text ? 'block' : 'none';
+      var input = $('dlgInput');
+      if (opts.input) {
+        input.style.display = 'block';
+        input.value = opts.value || '';
+        input.placeholder = opts.placeholder || '';
+      } else {
+        input.style.display = 'none';
+        input.value = '';
+      }
+      $('dlgOk').textContent = opts.okText || '确定';
+      $('dlgCancel').textContent = opts.cancelText || '取消';
+      $('dlg').className = 'modal show';
+      if (opts.input) { setTimeout(function () { try { input.focus(); } catch (e) {} }, 80); }
+    });
+  }
+  function closeDlg(val) {
+    $('dlg').className = 'modal';
+    var r = dlgResolve;
+    dlgResolve = null;
+    if (r) r(val);
+  }
+  function dlgHasInput() { return $('dlgInput').style.display !== 'none'; }
+  function askInput(title, value, placeholder) {
+    return openDlg({ title: title, input: true, value: value || '', placeholder: placeholder || '' });
+  }
+  function askConfirm(title, text, okText) {
+    return openDlg({ title: title, text: text || '', input: false, okText: okText || '确定' });
+  }
+  $('dlgOk').onclick = function () { closeDlg(dlgHasInput() ? $('dlgInput').value : true); };
+  $('dlgCancel').onclick = function () { closeDlg(dlgHasInput() ? null : false); };
+  $('dlg').addEventListener('click', function (e) { if (e.target === this) closeDlg(dlgHasInput() ? null : false); });
+  $('dlgInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); $('dlgOk').click(); } });
+
+  // ---------- 导入单曲 / 导入歌单（插件 importMusicItem / importPlaylist）----------
+  var impKind = 'music';
+  function openImportDlg(kind) {
+    impKind = kind;
+    $('impTitle').textContent = kind === 'music' ? '导入单曲' : '导入歌单';
+    $('impMsg').textContent = '';
+    $('impUrl').value = '';
+    $('impUrl').placeholder = kind === 'music' ? '粘贴单曲分享链接 / ID' : '粘贴歌单分享链接 / ID';
+    var list = [];
+    for (var i = 0; i < pluginsCache.length; i++) {
+      var p = pluginsCache[i];
+      if (!p.enabled) continue;
+      if (kind === 'music' ? p.importMusic : p.importPlaylist) list.push(p);
+    }
+    var opts = '';
+    for (var k = 0; k < list.length; k++) opts += '<option value="' + esc(list[k].platform) + '">' + esc(list[k].platform) + '</option>';
+    $('impPlugin').innerHTML = opts;
+    $('impPlugin').style.display = list.length > 1 ? 'block' : 'none';
+    if (!list.length) $('impMsg').textContent = '没有支持' + (kind === 'music' ? '导入单曲' : '导入歌单') + '的已启用插件';
+    $('impGo').disabled = !list.length;
+    $('importDlg').className = 'modal show';
+  }
+  function closeImportDlg() { $('importDlg').className = 'modal'; }
+  function loadPluginsForImport(kind) {
+    // 先拉一次插件列表（带 importMusic / importPlaylist 标记），再开弹窗
+    api('/api/plugins').then(function (r) {
+      if (r && r.ok && r.plugins) renderPlugins(r.plugins);
+    }).catch(function () {}).then(function () { openImportDlg(kind); });
+  }
+  $('btnImportMusic').onclick = function () { loadPluginsForImport('music'); };
+  $('btnImportPlaylist').onclick = function () { loadPluginsForImport('playlist'); };
+  $('impClose').onclick = closeImportDlg;
+  $('impCancel').onclick = closeImportDlg;
+  $('importDlg').addEventListener('click', function (e) { if (e.target === this) closeImportDlg(); });
+  $('impGo').onclick = function () {
+    var url = $('impUrl').value.trim();
+    if (!url) { $('impMsg').textContent = '先粘贴链接'; return; }
+    var platform = $('impPlugin').value || '';
+    $('impMsg').textContent = '解析中…';
+    $('impGo').disabled = true;
+    api('/api/import', 'POST', { kind: impKind, url: url, platform: platform }).then(function (r) {
+      $('impGo').disabled = false;
+      if (!r || !r.ok) { $('impMsg').textContent = '导入失败：' + ((r && r.error) || '未知错误'); return; }
+      var items = r.items || [];
+      if (!items.length) { $('impMsg').textContent = '没有解析到曲目'; return; }
+      closeImportDlg();
+      toast('解析到 ' + items.length + ' 首，选择要加入的歌单');
+      var keys = [];
+      for (var i = 0; i < items.length; i++) keys.push(items[i].key);
+      openPlPicker(keys);
+    }).catch(function (e) {
+      $('impGo').disabled = false;
+      $('impMsg').textContent = '导入失败：' + (e && e.message ? e.message : e);
+    });
   };
 
   // ---------- 启动 ----------
