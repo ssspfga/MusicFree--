@@ -8,6 +8,7 @@ import `fun`.upup.musicfree.MainActivity
 /**
  * 开机自启接收器（需要系统「自启动」权限 + RECEIVE_BOOT_COMPLETED）：
  * 开机后静默拉起主界面 —— 主界面随即启动保活前台服务并把自己退回后台，用户不需要手动点开 App
+ * 还监听 MY_PACKAGE_REPLACED：覆盖安装新版本后系统会杀掉旧进程，装完自动静默拉起，不用手动开一次
  * 是否启用由「设置 → 局域网遥控 → 开机自动启动」决定（LanPrefs.autoStart，缺省开）
  * 注：Android 10+ 限制后台启动 Activity；MIUI 等给「自启动」权限、或已授权悬浮窗权限时可放行，否则系统会静默拦截（捕获忽略）
  */
@@ -15,7 +16,11 @@ class LanBootReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action ?: return
-        if (action != Intent.ACTION_BOOT_COMPLETED && action != ACTION_QUICKBOOT_POWERON) {
+        if (
+            action != Intent.ACTION_BOOT_COMPLETED &&
+            action != ACTION_QUICKBOOT_POWERON &&
+            action != Intent.ACTION_MY_PACKAGE_REPLACED
+        ) {
             return
         }
         if (!LanPrefs.isAutoStartEnabled(context)) {

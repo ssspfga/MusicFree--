@@ -49,6 +49,8 @@ export interface Spec extends TurboModule {
     setBootAutoStart(enabled: boolean): void;
     /** 启动 / 停止保活前台服务（通知栏常驻，避免空闲时进程被系统回收）；后台被拦截时静默失败 */
     setKeepAlive(enabled: boolean): void;
+    /** 更新保活通知的正文（如当前遥控台地址）；服务未运行时静默忽略 */
+    setKeepAliveText(text: string): void;
     /** 下载升级 APK 到 App 专属目录（外部 files/Download）；sha256 非空时校验完整性；返回本地绝对路径 */
     downloadUpdate(url: string, fileName: string, sha256: string): Promise<string>;
     /** 是否已允许「安装未知应用」（Android 8+；低版本恒 true） */

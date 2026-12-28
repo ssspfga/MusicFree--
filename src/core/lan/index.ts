@@ -4,6 +4,7 @@
  * 启动由 bootstrap 在 player.setup 之后调 start()；Android-only，其它平台为 no-op
  */
 import { appVersion } from '@/infra/device';
+import { onNetworkClassChange } from '@/infra/network';
 import { lanServer } from '@/native/lanServer';
 import { mediaKey } from '@/utils/media';
 
@@ -143,6 +144,7 @@ export class Lan {
     #lastError = '';
     #unsubRequest: (() => void) | null = null;
     #unsubConfig: (() => void) | null = null;
+    #unsubNetwork: (() => void) | null = null;
     readonly #items = new Map<string, MusicItem>();
     /** 「下一首播放」队列（FIFO）：经局域网加入的待插播曲目 key，先加的先播 */
     #nextFifo: string[] = [];
@@ -171,6 +173,19 @@ export class Lan {
                 this.#enqueue(() => this.#applyConfig());
             },
         );
+        try {
+            // 网络切换（Wi-Fi 重连 / 换 IP）：刷新地址列表并同步到保活通知，避免拿旧地址打不开
+            this.#unsubNetwork = onNetworkClassChange(() => {
+                this.#enqueue(async () => {
+                    if (this.#running) {
+                        await this.#refreshUrls();
+                        this.#emit();
+                    }
+                });
+            });
+        } catch {
+            // netinfo 不可用不影响服务
+        }
         return this.#enqueue(() => this.#applyConfig());
     }
 
@@ -179,6 +194,10 @@ export class Lan {
         if (this.#unsubConfig) {
             this.#unsubConfig();
             this.#unsubConfig = null;
+        }
+        if (this.#unsubNetwork) {
+            this.#unsubNetwork();
+            this.#unsubNetwork = null;
         }
         this.#started = false;
         return this.#enqueue(() => this.#stopServer());
@@ -286,6 +305,20 @@ export class Lan {
             this.#urls = addrs.map(addr => `http://${addr}:${this.#port}`);
         } catch {
             this.#urls = [];
+        }
+        this.#syncKeepAliveText();
+    }
+
+    /** 把当前地址同步到保活通知正文（通知栏直接能看到遥控台地址，IP 变了不用进 App 查） */
+    #syncKeepAliveText(): void {
+        try {
+            const [first] = this.#urls;
+            const text = first
+                ? `遥控台地址：${first}`
+                : '后台运行中 · 同一 Wi-Fi 下用浏览器控制播放';
+            lanServer.setKeepAliveText(text);
+        } catch {
+            // 忽略：旧原生 / 未运行
         }
     }
 

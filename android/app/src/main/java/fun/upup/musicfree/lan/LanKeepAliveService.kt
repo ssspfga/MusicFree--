@@ -53,6 +53,7 @@ class LanKeepAliveService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        serviceContext = this
         // 进程被系统回收后服务被重启（START_STICKY）：此时 JS 没跑、HTTP 服务也不在，
         // 尝试静默拉起主界面把 JS 带起来（后台启动被拦则放弃；冷却期内不重复试）
         if (!LanRuntime.jsAlive) {
@@ -75,6 +76,7 @@ class LanKeepAliveService : Service() {
     }
 
     override fun onDestroy() {
+        serviceContext = null
         super.onDestroy()
     }
 
@@ -85,6 +87,23 @@ class LanKeepAliveService : Service() {
         private const val REVIVE_COOLDOWN_MS = 30_000L
 
         @Volatile private var lastReviveAttemptMs = 0L
+
+        /** 通知正文：默认提示语；JS 起来后会用当前遥控台地址覆盖 */
+        @Volatile private var statusText = "后台运行中 · 同一 Wi-Fi 下用浏览器控制播放"
+
+        /** 服务正在运行时持有 Context（用于更新通知）；未运行 / 已销毁为 null */
+        @Volatile private var serviceContext: Context? = null
+
+        /** 更新通知正文（如当前遥控台地址）；服务未运行时只记住文案，下次启动生效 */
+        fun updateText(text: String) {
+            statusText = text.ifBlank { "后台运行中 · 同一 Wi-Fi 下用浏览器控制播放" }
+            val ctx = serviceContext ?: return
+            try {
+                ctx.getSystemService(NotificationManager::class.java)
+                    ?.notify(NOTIFICATION_ID, buildNotification(ctx))
+            } catch (_: Exception) {
+            }
+        }
 
         fun ensureChannel(context: Context) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -145,7 +164,7 @@ class LanKeepAliveService : Service() {
             )
             return NotificationCompat.Builder(context, CHANNEL_ID)
                 .setContentTitle("MusicFree 局域网遥控台")
-                .setContentText("后台运行中 · 同一 Wi-Fi 下用浏览器控制播放")
+                .setContentText(statusText)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentIntent(open)
                 .setOngoing(true)

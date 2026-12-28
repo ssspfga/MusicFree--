@@ -93,6 +93,16 @@ export const lanServer = {
             requireNative().setKeepAlive(enabled);
         }
     },
+    /** 更新保活通知正文（当前遥控台地址）；非 Android / 服务未运行时忽略 */
+    setKeepAliveText: (text: string): void => {
+        if (supported) {
+            try {
+                requireNative().setKeepAliveText(text);
+            } catch {
+                // 旧原生版本没有该方法：忽略
+            }
+        }
+    },
     /** 下载升级 APK 并返回本地路径（sha256 非空时校验） */
     downloadUpdate: (url: string, fileName: string, sha256: string): Promise<string> =>
         supported

@@ -215,6 +215,7 @@
         <intent-filter>
           <action android:name="android.intent.action.BOOT_COMPLETED" />
           <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+          <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
         </intent-filter>
       </receiver>
       <!-- 局域网遥控分支：升级 APK 的 FileProvider（应用专属下载目录，无需存储权限） -->

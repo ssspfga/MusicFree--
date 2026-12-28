@@ -147,6 +147,10 @@ class NativeLanServerModule(reactContext: ReactApplicationContext) : NativeLanSe
         }
     }
 
+    override fun setKeepAliveText(text: String) {
+        LanKeepAliveService.updateText(text)
+    }
+
     private fun audioManager(): AudioManager =
         reactApplicationContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
