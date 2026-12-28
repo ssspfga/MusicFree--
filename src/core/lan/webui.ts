@@ -87,6 +87,12 @@ input[type=text],input[type=search]{flex:1;cursor:text}
 #dlgInput,#impUrl,#impPlugin{width:100%;margin-bottom:10px}
 .prow{display:flex;align-items:center;gap:6px;padding:9px 6px;border-radius:10px}
 .prow .v{color:#9db7e8;font-size:11px}
+.loglist{display:flex;flex-direction:column;gap:4px;margin-top:6px}
+.logitem{font-size:12px;line-height:1.4;background:#131a24;border:1px solid #1f2836;border-radius:8px;padding:6px 8px;word-break:break-all;white-space:pre-wrap}
+.logitem .lt{color:#6b7a92;margin-right:6px}
+.logitem.warn{border-color:#5b4a22}
+.logitem.error{border-color:#5a2f2f;color:#f8c9c9}
+.logtag{display:inline-block;font-size:11px;padding:0 5px;border-radius:6px;background:#233049;color:#9db7e8;margin-right:5px}
 .toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%) translateY(20px);opacity:0;transition:all .2s;background:#233049;color:#fff;padding:9px 16px;border-radius:99px;font-size:13px;max-width:88vw;text-align:center;pointer-events:none;z-index:9}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 </style>
@@ -129,6 +135,7 @@ input[type=text],input[type=search]{flex:1;cursor:text}
     <button data-tab="queue">队列</button>
     <button data-tab="playlists">歌单</button>
     <button data-tab="plugins">插件</button>
+    <button data-tab="logs">日志</button>
   </nav>
 
   <section id="tab-search" class="tab on">
@@ -189,6 +196,17 @@ input[type=text],input[type=search]{flex:1;cursor:text}
     </div>
     <div id="plugins" class="list"></div>
   </section>
+
+  <section id="tab-logs" class="tab">
+    <div class="btwn">
+      <span id="logInfo" class="msg"></span>
+      <span class="plactions" style="margin:0">
+        <button id="btnLogRefresh" class="mini">刷新</button>
+        <button id="btnLogClear" class="mini danger">清空</button>
+      </span>
+    </div>
+    <div id="logs" class="loglist"></div>
+  </section>
 </main>
 <div id="dlg" class="modal">
   <div class="sheet">
@@ -243,6 +261,7 @@ input[type=text],input[type=search]{flex:1;cursor:text}
   var queueSig = '';
   var searchGroups = [];
   var pluginsCache = [];
+  var currentTab = 'search';
   var plPickerKeys = [];
   var plCurrentId = '';
   var plDetail = null;
@@ -404,12 +423,14 @@ input[type=text],input[type=search]{flex:1;cursor:text}
   for (var ti = 0; ti < tabs.length; ti++) {
     tabs[ti].onclick = function () {
       var name = this.getAttribute('data-tab');
+      currentTab = name;
       for (var i = 0; i < tabs.length; i++) tabs[i].className = tabs[i] === this ? 'on' : '';
       var panes = document.querySelectorAll('.tab');
       for (var j = 0; j < panes.length; j++) panes[j].className = panes[j].id === 'tab-' + name ? 'tab on' : 'tab';
       if (name === 'plugins') loadPlugins();
       if (name === 'queue') poll();
       if (name === 'playlists' && !plCurrentId) loadPlaylists();
+      if (name === 'logs') loadLogs();
     };
   }
 
@@ -904,6 +925,38 @@ input[type=text],input[type=search]{flex:1;cursor:text}
       $('impMsg').textContent = '导入失败：' + (e && e.message ? e.message : e);
     });
   };
+
+  // ---------- 日志 ----------
+  function renderLogs(data) {
+    var logs = (data && data.logs) || [];
+    var html = '';
+    for (var i = logs.length - 1; i >= 0; i--) {
+      var e = logs[i];
+      var t2 = '';
+      try { t2 = new Date(e.at).toTimeString().slice(0, 8); } catch (err) { t2 = ''; }
+      html += '<div class="logitem ' + esc(e.level || '') + '">'
+        + '<span class="lt">' + esc(t2) + '</span>'
+        + '<span class="logtag">' + esc(e.tag || '') + '</span>'
+        + esc(e.msg || '')
+        + '</div>';
+    }
+    $('logs').innerHTML = html || '<div class="empty">暂无日志</div>';
+    $('logInfo').textContent = logs.length ? ('最近 ' + logs.length + ' 条（最新在上，每 2 秒自动刷新）') : '暂无日志';
+  }
+  function loadLogs() {
+    api('/api/logs').then(function (r) {
+      if (!r || !r.ok) { $('logInfo').textContent = '读取日志失败：' + ((r && r.error) || ''); return; }
+      renderLogs(r);
+    }).catch(function (e) { $('logInfo').textContent = '读取日志失败：' + (e && e.message ? e.message : e); });
+  }
+  $('btnLogRefresh').onclick = function () { loadLogs(); };
+  $('btnLogClear').onclick = function () {
+    askConfirm('清空日志', '清空遥控台日志记录？', '清空').then(function (ok) {
+      if (!ok) return;
+      api('/api/logs/clear', 'POST', {}).then(function () { toast('日志已清空'); loadLogs(); });
+    });
+  };
+  setInterval(function () { if (currentTab === 'logs' && !document.hidden) loadLogs(); }, 2000);
 
   // ---------- 启动 ----------
   poll();

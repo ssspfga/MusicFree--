@@ -10,6 +10,7 @@ import { mediaKey } from '@/utils/media';
 import { RepeatMode } from '@/core/player';
 
 import { LAN_WEBUI_HTML } from './webui';
+import { lanLog } from './log';
 
 import type { IConfig } from '@/core/config';
 import type { IPlayer } from '@/core/player';
@@ -240,12 +241,14 @@ export class Lan {
             this.#lastError = '';
             // 遥控台活着就挂上保活前台服务（通知栏常驻）：不播歌、息屏闲置时进程也不会被系统回收
             lanServer.setKeepAlive(true);
+            lanLog.info('遥控台', `HTTP 服务已启动，端口 ${actual}`);
             await this.#refreshUrls();
         } catch (e) {
             this.#running = false;
             this.#port = 0;
             this.#urls = [];
             this.#lastError = errorMessage(e);
+            lanLog.error('遥控台', `HTTP 服务启动失败：${this.#lastError}`);
             lanServer.setKeepAlive(false);
             if (this.#unsubRequest) {
                 this.#unsubRequest();
@@ -289,16 +292,51 @@ export class Lan {
     // —— 请求处理 ——
 
     async #handle(req: LanHttpRequest): Promise<void> {
+        const startedAt = Date.now();
+        const [reqPath] = splitPath(req.path);
         let res: LanHttpResponse;
         try {
             res = await this.#route(req);
         } catch (e) {
             res = fail(500, errorMessage(e));
         }
+        this.#logRequest(req, reqPath, res, Date.now() - startedAt);
         try {
             lanServer.respond(req.id, res);
         } catch {
             // 请求已超时（原生 504 了）或模块失效：忽略
+        }
+    }
+
+    /** 记一条接口日志：成功的 /api/state、/api/logs 等每秒轮询不记，避免洗屏；失败全记 */
+    #logRequest(req: LanHttpRequest, path: string, res: LanHttpResponse, costMs: number): void {
+        try {
+            const method = req.method.toUpperCase();
+            const quiet = method === 'GET' && (path === '/api/state' || path === '/api/logs');
+            if (res.status < 400 && quiet) {
+                return;
+            }
+            let detail = '';
+            if (res.status >= 400) {
+                try {
+                    const parsed: unknown = JSON.parse(res.body);
+                    if (parsed && typeof parsed === 'object' && 'error' in parsed) {
+                        detail = ` · ${String((parsed as { error?: unknown }).error)}`;
+                    }
+                } catch {
+                    // 非 JSON 响应体不取错误文案
+                }
+            }
+            const line = `${method} ${path} → ${res.status}（${costMs}ms）${detail}`;
+            if (res.status >= 500) {
+                lanLog.error('接口', line);
+            } else if (res.status >= 400) {
+                lanLog.warn('接口', line);
+            } else {
+                lanLog.info('接口', line);
+            }
+        } catch {
+            // 日志失败不影响响应
         }
     }
 
@@ -339,6 +377,12 @@ export class Lan {
         switch (`${method} ${path}`) {
             case 'GET /api/state':
                 return this.#stateResponse();
+            case 'GET /api/logs':
+                return this.#logsResponse(query);
+            case 'POST /api/logs/clear':
+                lanLog.clear();
+                lanLog.info('日志', '日志已清空');
+                return ok();
 
             // —— 播放控制 ——
             case 'POST /api/toggle':
@@ -489,11 +533,20 @@ export class Lan {
         });
     }
 
+    #logsResponse(query: Record<string, string>): LanHttpResponse {
+        const afterRaw = Number(query.after ?? '0');
+        const after = Number.isFinite(afterRaw) ? afterRaw : 0;
+        const logs = lanLog.list().filter(entry => entry.seq > after);
+        return ok({ seq: lanLog.seq(), logs });
+    }
+
     async #playFromBody(body: Record<string, unknown>): Promise<LanHttpResponse> {
         const item = this.#itemOfKey(body.key);
         if (!item) {
+            lanLog.warn('播放', '点歌失败：曲目缓存里找不到（曲目已过期，可能 App 重启过）');
             return fail(404, '曲目已过期，请重新搜索');
         }
+        lanLog.info('播放', `点歌：${item.title} - ${item.artist}（${item.platform}）`);
         const rawQueue = body.queue;
         let queue: MusicItem[] | null = null;
         if (Array.isArray(rawQueue)) {
@@ -505,11 +558,17 @@ export class Lan {
             // 给了队列（歌单内点歌）：整张列表替掉队列并从该曲起播
             await this.#player.replaceQueueAndPlay(item, queue);
             this.#nextFifo = [];
+            lanLog.info('播放', `已替换队列并起播（队列 ${queue.length} 首）`);
             return ok({ playing: slimOf(item), replaced: true });
         }
         // 不给队列（搜索结果点歌 / 队列内点歌）：只播这一首——不在队列则插入队列再播，
         // 原有队列其余歌曲不动（play 语义：不替掉队列）
-        await this.#player.play(item);
+        try {
+            await this.#player.play(item);
+        } catch (e) {
+            lanLog.error('播放', `player.play 抛错：${errorMessage(e)}`);
+            throw e;
+        }
         return ok({ playing: slimOf(item), replaced: false });
     }
 
@@ -652,6 +711,15 @@ export class Lan {
                 }
             }),
         );
+        // 每组搜索结果的原因与数量都记一笔，方便排查「搜索没结果 / 播放不了」
+        for (const group of groups) {
+            const withError = group as { platform: string; items: SlimMusic[]; error?: string };
+            if (withError.error) {
+                lanLog.warn('搜索', `${withError.platform} 搜索「${query}」失败：${withError.error}`);
+            } else {
+                lanLog.info('搜索', `${withError.platform} 搜索「${query}」→ ${withError.items.length} 首`);
+            }
+        }
         return ok({ groups });
     }
 
@@ -974,3 +1042,6 @@ export let lan: Lan;
 export function provideLan(instance: Lan): void {
     lan = instance;
 }
+
+export { lanLog } from './log';
+export type { LanLogEntry, LanLogLevel } from './log';

@@ -8,7 +8,7 @@ import { audioEffect } from '@/core/audioEffect';
 import { download, downloadFileNameOf } from '@/core/download';
 import { floatingLyric } from '@/core/floatingLyric';
 import { history } from '@/core/history';
-import { lan } from '@/core/lan';
+import { lan, lanLog } from '@/core/lan';
 import { localMusic, migrateLegacyDownloads } from '@/core/localMusic';
 import { lyric } from '@/core/lyric';
 import { mediaLibrary } from '@/core/mediaLibrary';
@@ -19,6 +19,7 @@ import { pluginManager } from '@/core/plugin';
 import { sessionLyric } from '@/core/sessionLyric';
 import { sleepTimer } from '@/core/sleepTimer';
 import { t } from '@/i18n';
+import { appVersion, deviceModel, osVersion } from '@/infra/device';
 import { isLocalPlatform } from '@/utils/media';
 
 import { assembleContainer } from '../container';
@@ -62,6 +63,11 @@ export async function bootstrap(): Promise<void> {
     }
     // 播放失败按需弹提示（并非所有错误码都提示用户）；app 生命周期常驻订阅
     player.subscribeError(error => {
+        // 遥控台日志页：记录播放失败原因（code + 曲目），方便排查「播放不了」
+        lanLog.error(
+            '播放失败',
+            `${error.code}｜${error.item.platform}｜${error.item.title} - ${error.item.artist}`,
+        );
         // 本地曲拉不到源：文件在上次扫描后被移动 / 删除（库里还记着旧路径），或格式不支持 / 文件损坏
         const messageKey =
             error.code === 'sourceUnavailable' &&
@@ -72,7 +78,10 @@ export async function bootstrap(): Promise<void> {
             showToast(t(messageKey), { type: 'error' });
         }
     });
-    player.subscribePlaybackStarted(item => history.add(item));
+    player.subscribePlaybackStarted(item => {
+        history.add(item);
+        lanLog.info('播放', `开始播放：${item.title} - ${item.artist}（${item.platform}）`);
+    });
 
     try {
         // 歌单启动迁移：读 legacy LocalSheet.* → 写干净 Playlist.*（setup 恒 resolve、独立于插件/播放器）
@@ -95,6 +104,10 @@ export async function bootstrap(): Promise<void> {
     try {
         // 局域网遥控台（分支版）：插件与播放器就绪后再起 HTTP 服务，失败不阻塞启动；Android-only，内部按平台守卫
         await lan.start();
+        lanLog.info(
+            '系统',
+            `App v${appVersion} 已启动（${deviceModel} / Android ${osVersion}）`,
+        );
     } catch {
         // 启动失败（如原生模块缺失）：不拖垮后续启动步骤
     }
