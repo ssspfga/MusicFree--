@@ -278,8 +278,8 @@ class LanHttpServer(
         /** 读请求头 / 写的 socket 超时 */
         private const val SOCKET_TIMEOUT_MS = 15_000
 
-        /** 等 JS 回写响应的上限 */
-        private const val RESPONSE_TIMEOUT_MS = 20_000L
+        /** 等 JS 回写响应的上限（多次多插件搜索 / 导入 / 榜单都在这之内完成） */
+        private const val RESPONSE_TIMEOUT_MS = 35_000L
         private const val MAX_LINE = 8 * 1024
         private const val MAX_HEADERS = 64 * 1024
         private const val MAX_BODY = 4 * 1024 * 1024

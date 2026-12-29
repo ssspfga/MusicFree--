@@ -18,15 +18,23 @@ import type { IPlayer } from '@/core/player';
 import type { IPlaylist } from '@/core/playlist';
 import type { IPluginManager, Plugin } from '@/core/plugin';
 import type { LanHttpRequest, LanHttpResponse } from '@/native/lanServer';
-import type { MediaType, MusicItem, QualityKey } from '@/types';
+import type { MediaType, MusicItem, PlaylistItemBase, QualityKey } from '@/types';
 
 const DEFAULT_PORT = 8765;
 /** 搜索结果内存缓存上限（曲目 key → 完整 MusicItem）；超出按插入序淘汰最早 */
 const ITEM_CACHE_LIMIT = 5000;
 /** 状态快照里最多回传多少条队列（遥控台不需要看完 10000 首） */
 const STATE_QUEUE_LIMIT = 500;
-/** 单插件搜索超时（毫秒） */
-const SEARCH_TIMEOUT_MS = 20_000;
+/**
+ * 单插件搜索超时（毫秒）：多个插件并行搜，任一慢插件不能拖死整个请求
+ * （以前 20 秒与原生响应超时一样，一个慢插件就会让整次搜索返 504）
+ */
+const SEARCH_TIMEOUT_MS = 8_000;
+/** 导入 / 榜单单次插件调用超时（毫秒） */
+const IMPORT_TIMEOUT_MS = 15_000;
+const TOPLIST_TIMEOUT_MS = 12_000;
+/** 一次榜单列表请求里每个插件最多回传多少个榜单（防爆） */
+const TOPLIST_ITEM_LIMIT = 120;
 /** 响应附加头 */
 const JSON_HEADERS = { 'Cache-Control': 'no-store' };
 
@@ -131,6 +139,35 @@ function looksLikeMusicItem(v: unknown): v is MusicItem {
     return typeof o.platform === 'string' && typeof o.id === 'string' && o.platform !== '' && o.id !== '';
 }
 
+/** 榜单条目摘要（榜单列表用；不含大字段，点开详情时用 key 回查完整对象） */
+interface SlimTopItem {
+    key: string;
+    platform: string;
+    id: string;
+    title: string;
+    artist: string;
+    artwork: string;
+    description: string;
+}
+
+function slimTopOf(item: PlaylistItemBase): SlimTopItem {
+    const artwork =
+        typeof item.artwork === 'string' && item.artwork
+            ? item.artwork
+            : typeof item.coverImg === 'string'
+              ? item.coverImg
+              : '';
+    return {
+        key: mediaKey(item),
+        platform: item.platform,
+        id: item.id,
+        title: typeof item.title === 'string' ? item.title : '',
+        artist: typeof item.artist === 'string' ? item.artist : '',
+        artwork,
+        description: typeof item.description === 'string' ? item.description : '',
+    };
+}
+
 export class Lan {
     readonly #player: IPlayer;
     readonly #pluginManager: IPluginManager;
@@ -146,6 +183,8 @@ export class Lan {
     #unsubConfig: (() => void) | null = null;
     #unsubNetwork: (() => void) | null = null;
     readonly #items = new Map<string, MusicItem>();
+    /** 榜单条目缓存（key → 完整 PlaylistItemBase）：榜单列表 → 点开详情时取回原对象 */
+    readonly #topItems = new Map<string, PlaylistItemBase>();
     /** 「下一首播放」队列（FIFO）：经局域网加入的待插播曲目 key，先加的先播 */
     #nextFifo: string[] = [];
     readonly #listeners = new Set<() => void>();
@@ -461,6 +500,12 @@ export class Lan {
             // —— 导入单曲 / 导入歌单（插件 importMusicItem / importPlaylist）——
             case 'POST /api/import':
                 return this.#importFromBody(body);
+
+            // —— 榜单（插件 getTopLists / getTopListDetail）——
+            case 'GET /api/toplists':
+                return this.#topListsResponse();
+            case 'POST /api/toplists/detail':
+                return this.#topListDetailFromBody(body);
 
             // —— 歌单（MusicFree 本地歌单）——
             case 'GET /api/playlists':
@@ -803,7 +848,7 @@ export class Lan {
             if (kind === 'music') {
                 const item = await withTimeout(
                     plugin.methods.importMusicItem(url),
-                    SEARCH_TIMEOUT_MS,
+                    IMPORT_TIMEOUT_MS,
                 );
                 if (!item) {
                     return fail(400, '没有解析到单曲（链接不对或插件不支持）');
@@ -812,7 +857,7 @@ export class Lan {
             }
             const list = await withTimeout(
                 plugin.methods.importPlaylist(url),
-                SEARCH_TIMEOUT_MS,
+                IMPORT_TIMEOUT_MS,
             );
             const items = Array.isArray(list) ? list : [];
             if (items.length === 0) {
@@ -823,6 +868,144 @@ export class Lan {
             return ok({ items: slims, total: items.length });
         } catch (e) {
             return fail(400, `导入失败：${errorMessage(e)}`);
+        }
+    }
+
+    // —— 榜单（插件 getTopLists / getTopListDetail）——
+
+    #rememberTop(item: PlaylistItemBase): void {
+        const key = mediaKey(item);
+        if (this.#topItems.has(key)) {
+            this.#topItems.delete(key);
+        }
+        this.#topItems.set(key, item);
+        while (this.#topItems.size > ITEM_CACHE_LIMIT) {
+            const oldest = this.#topItems.keys().next();
+            if (oldest.done) {
+                break;
+            }
+            this.#topItems.delete(oldest.value);
+        }
+    }
+
+    #topListablePlugins(): Plugin[] {
+        return this.#pluginManager
+            .getOrder()
+            .map(platform => this.#pluginManager.getByPlatform(platform))
+            .filter(
+                (p): p is Plugin =>
+                    p !== undefined &&
+                    this.#pluginManager.isEnabled(p.platform) &&
+                    p.supportedMethods.has('getTopLists') &&
+                    p.supportedMethods.has('getTopListDetail'),
+            );
+    }
+
+    async #topListsResponse(): Promise<LanHttpResponse> {
+        const plugins = this.#topListablePlugins();
+        if (plugins.length === 0) {
+            return fail(400, '没有支持榜单的已启用插件');
+        }
+        const result = await Promise.all(
+            plugins.map(async plugin => {
+                try {
+                    const raw = await withTimeout(
+                        plugin.methods.getTopLists(),
+                        TOPLIST_TIMEOUT_MS,
+                    );
+                    const groups = Array.isArray(raw) ? raw : [];
+                    const out: Array<{ title: string; items: SlimTopItem[] }> = [];
+                    let count = 0;
+                    for (const group of groups) {
+                        const groupTitle = typeof group?.title === 'string' ? group.title : '';
+                        const data = Array.isArray(group?.data) ? group.data : [];
+                        const items: SlimTopItem[] = [];
+                        for (const item of data) {
+                            if (
+                                !item ||
+                                typeof item !== 'object' ||
+                                typeof item.platform !== 'string' ||
+                                typeof item.id !== 'string' ||
+                                !item.platform ||
+                                !item.id
+                            ) {
+                                continue;
+                            }
+                            this.#rememberTop(item);
+                            items.push(slimTopOf(item));
+                            count += 1;
+                            if (count >= TOPLIST_ITEM_LIMIT) {
+                                break;
+                            }
+                        }
+                        if (items.length > 0) {
+                            out.push({ title: groupTitle, items });
+                        }
+                        if (count >= TOPLIST_ITEM_LIMIT) {
+                            break;
+                        }
+                    }
+                    lanLog.info('榜单', `${plugin.platform} → ${count} 个榜单`);
+                    return {
+                        platform: plugin.platform,
+                        groups: out as Array<{ title: string; items: SlimTopItem[] }>,
+                        error: '',
+                    };
+                } catch (e) {
+                    const msg = errorMessage(e);
+                    lanLog.warn('榜单', `${plugin.platform} 读取失败：${msg}`);
+                    return {
+                        platform: plugin.platform,
+                        groups: [] as Array<{ title: string; items: SlimTopItem[] }>,
+                        error: msg,
+                    };
+                }
+            }),
+        );
+        return ok({ plugins: result });
+    }
+
+    async #topListDetailFromBody(body: Record<string, unknown>): Promise<LanHttpResponse> {
+        const key = typeof body.key === 'string' ? body.key : '';
+        if (!key) {
+            return fail(400, '缺少榜单标识');
+        }
+        const topItem = this.#topItems.get(key);
+        if (!topItem) {
+            return fail(404, '榜单已过期，请刷新榜单');
+        }
+        const plugin = this.#pluginManager.getByPlatform(topItem.platform);
+        if (!plugin || !this.#pluginManager.isEnabled(topItem.platform)) {
+            return fail(400, '插件未启用或不存在');
+        }
+        if (!plugin.supportedMethods.has('getTopListDetail')) {
+            return fail(400, '插件不支持榜单详情');
+        }
+        try {
+            const result = await withTimeout(
+                plugin.methods.getTopListDetail(topItem, 1),
+                TOPLIST_TIMEOUT_MS,
+            );
+            if (!result) {
+                return fail(400, '没有获取到榜单内容');
+            }
+            let title = typeof topItem.title === 'string' && topItem.title ? topItem.title : '榜单';
+            const fromResult = result.topListItem?.title;
+            if (typeof fromResult === 'string' && fromResult) {
+                title = fromResult;
+            }
+            const raw = Array.isArray(result.musicList) ? result.musicList : [];
+            const shown = raw.slice(0, STATE_QUEUE_LIMIT);
+            const items = shown.map(item => this.#slimOf(item));
+            lanLog.info('榜单', `打开「${title}」→ ${raw.length} 首`);
+            return ok({
+                title,
+                items,
+                total: raw.length,
+                isEnd: result.isEnd !== false,
+            });
+        } catch (e) {
+            return fail(400, `榜单详情读取失败：${errorMessage(e)}`);
         }
     }
 

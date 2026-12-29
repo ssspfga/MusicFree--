@@ -95,12 +95,55 @@ input[type=text],input[type=search]{flex:1;cursor:text}
 .logtag{display:inline-block;font-size:11px;padding:0 5px;border-radius:6px;background:#233049;color:#9db7e8;margin-right:5px}
 .toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%) translateY(20px);opacity:0;transition:all .2s;background:#233049;color:#fff;padding:9px 16px;border-radius:99px;font-size:13px;max-width:88vw;text-align:center;pointer-events:none;z-index:9}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.hright{display:flex;align-items:center;gap:8px}
+body.light{background:#f2f5fa;color:#1b2433}
+body.light header{background:rgba(255,255,255,.95);border-bottom-color:#e0e6ef}
+body.light .conn{color:#5f6d84}
+body.light .conn.ok{color:#1b9c4a}
+body.light .conn.bad{color:#d64545}
+body.light .card{background:#fff;border-color:#e0e6ef}
+body.light .cover{background:#e8edf5}
+body.light .cover .ph{color:#9aa8bd}
+body.light .sub,body.light .t,body.light .msg,body.light .t2{color:#5f6d84}
+body.light .badge{background:#e3ecfb;color:#2e5ba8}
+body.light input[type=range]::-webkit-slider-runnable-track{background:#d5dce8}
+body.light input[type=range]::-moz-range-track{background:#d5dce8}
+body.light .ctl{background:#eef2f8;color:#1b2433;border-color:#d5dce8}
+body.light .ctl:active{background:#e2e8f2}
+body.light .ctl.main{background:#2b6be6;color:#fff;border-color:#2b6be6}
+body.light .tabs button{background:#e9eef6;border-color:#dbe2ee;color:#4a5872}
+body.light .tabs button.on{background:#2b6be6;color:#fff;border-color:#2b6be6}
+body.light select,body.light input[type=text],body.light input[type=search]{background:#fff;border-color:#d5dce8;color:#1b2433}
+body.light .row:active{background:#eef2f8}
+body.light .row.cur{background:#dde8fb}
+body.light .row .num{color:#8794a8}
+body.light .thumb{background:#e8edf5}
+body.light .thumb.ph{color:#9aa8bd}
+body.light .grouphead{color:#6b7a92}
+body.light .mini{background:#eef2f8;border-color:#d5dce8;color:#33415a}
+body.light .mini:active{background:#e2e8f2}
+body.light .mini.danger{color:#c0392b;border-color:#efc2bb}
+body.light .chev{color:#8794a8}
+body.light .modal{background:rgba(20,30,50,.35)}
+body.light .sheet{background:#fff;border-color:#e0e6ef}
+body.light .empty{color:#8794a8}
+body.light .dlgbtns button.ghost{background:#eef2f8;color:#33415a;border-color:#d5dce8}
+body.light .logitem{background:#fff;border-color:#e0e6ef}
+body.light .logitem .lt{color:#7b889d}
+body.light .logitem.warn{border-color:#e3c27a}
+body.light .logitem.error{border-color:#e5a7a1;color:#b3261e}
+body.light .logtag{background:#e3ecfb;color:#2e5ba8}
+body.light .prow .v{color:#2e5ba8}
+body.light .toast{background:#243049;color:#fff}
 </style>
 </head>
 <body>
 <header>
   <div class="brand">♪ MusicFree 遥控台</div>
-  <div id="conn" class="conn">连接中…</div>
+  <div class="hright">
+    <button id="btnTheme" class="mini" title="切换白底 / 深色">☀ 白底</button>
+    <div id="conn" class="conn">连接中…</div>
+  </div>
 </header>
 <main>
   <section class="card now">
@@ -132,6 +175,7 @@ input[type=text],input[type=search]{flex:1;cursor:text}
 
   <nav class="tabs">
     <button data-tab="search" class="on">搜索</button>
+    <button data-tab="toplists">榜单</button>
     <button data-tab="queue">队列</button>
     <button data-tab="playlists">歌单</button>
     <button data-tab="plugins">插件</button>
@@ -148,6 +192,24 @@ input[type=text],input[type=search]{flex:1;cursor:text}
     </div>
     <div id="searchMsg" class="msg"></div>
     <div id="results" class="list"></div>
+  </section>
+
+  <section id="tab-toplists" class="tab">
+    <div id="tlGroupsView">
+      <div class="btwn">
+        <span id="tlInfo" class="msg"></span>
+        <button id="btnTlRefresh" class="mini">刷新榜单</button>
+      </div>
+      <div id="tlGroups" class="list"></div>
+    </div>
+    <div id="tlDetailView" style="display:none">
+      <div class="plhead">
+        <button id="tlBack" class="mini backbtn">← 返回榜单列表</button>
+      </div>
+      <div id="tlDetailTitle" class="pltitle"></div>
+      <div id="tlDetailMsg" class="msg"></div>
+      <div id="tlDetailList" class="list"></div>
+    </div>
   </section>
 
   <section id="tab-queue" class="tab">
@@ -265,6 +327,8 @@ input[type=text],input[type=search]{flex:1;cursor:text}
   var plPickerKeys = [];
   var plCurrentId = '';
   var plDetail = null;
+  var tlCurrentKey = '';
+  var tlDetail = null;
   var rates = [1, 1.25, 1.5, 2, 0.75];
   var toastTimer = null;
 
@@ -430,6 +494,7 @@ input[type=text],input[type=search]{flex:1;cursor:text}
       if (name === 'plugins') loadPlugins();
       if (name === 'queue') poll();
       if (name === 'playlists' && !plCurrentId) loadPlaylists();
+      if (name === 'toplists' && !tlCurrentKey) loadTopLists();
       if (name === 'logs') loadLogs();
     };
   }
@@ -958,7 +1023,129 @@ input[type=text],input[type=search]{flex:1;cursor:text}
   };
   setInterval(function () { if (currentTab === 'logs' && !document.hidden) loadLogs(); }, 2000);
 
+  // ---------- 主题（深色 / 白底）----------
+  function applyTheme() {
+    var light = false;
+    try { light = localStorage.getItem('lan_theme') === 'light'; } catch (e) {}
+    document.body.className = light ? 'light' : '';
+    $('btnTheme').textContent = light ? '☾ 深色' : '☀ 白底';
+  }
+  $('btnTheme').onclick = function () {
+    var light = document.body.className === 'light';
+    try { localStorage.setItem('lan_theme', light ? 'dark' : 'light'); } catch (e) {}
+    applyTheme();
+  };
+
+  // ---------- 榜单 ----------
+  function loadTopLists() {
+    $('tlInfo').textContent = '载入榜单中…';
+    $('tlGroups').innerHTML = '';
+    api('/api/toplists').then(function (r) {
+      if (!r || !r.ok) { $('tlInfo').textContent = '读取榜单失败：' + ((r && r.error) || ''); return; }
+      renderTopLists(r.plugins || []);
+    }).catch(function (e) { $('tlInfo').textContent = '读取榜单失败：' + (e && e.message ? e.message : e); });
+  }
+  function renderTopLists(plugins) {
+    var html = '';
+    var total = 0;
+    for (var p = 0; p < plugins.length; p++) {
+      var pl = plugins[p];
+      html += '<div class="grouphead">' + esc(pl.platform) + (pl.error ? ' · ' + esc(pl.error) : '') + '</div>';
+      var groups = pl.groups || [];
+      for (var g = 0; g < groups.length; g++) {
+        var grp = groups[g];
+        if (grp.title) html += '<div class="grouphead" style="margin-left:6px">' + esc(grp.title) + '</div>';
+        var items = grp.items || [];
+        for (var i = 0; i < items.length; i++) {
+          var it = items[i];
+          total++;
+          html += '<div class="row" data-tlkey="' + esc(it.key) + '">'
+            + (it.artwork ? '<img class="thumb" loading="lazy" src="' + esc(it.artwork) + '" alt="">' : '<div class="thumb ph">♪</div>')
+            + '<div class="grow"><div class="t1">' + esc(it.title || '未命名榜单') + '</div>'
+            + (it.description ? '<div class="t2">' + esc(it.description) + '</div>' : (it.artist ? '<div class="t2">' + esc(it.artist) + '</div>' : ''))
+            + '</div><span class="chev">›</span></div>';
+        }
+      }
+    }
+    $('tlGroups').innerHTML = html || '<div class="empty">没有可用的榜单（需要插件支持获取榜单并已启用）</div>';
+    $('tlInfo').textContent = total ? ('共 ' + total + ' 个榜单，点一个查看歌曲') : '';
+  }
+  function showTopListGroups() {
+    tlCurrentKey = '';
+    tlDetail = null;
+    $('tlDetailView').style.display = 'none';
+    $('tlGroupsView').style.display = 'block';
+    loadTopLists();
+  }
+  function openTopListDetail(key) {
+    tlCurrentKey = key;
+    tlDetail = null;
+    $('tlGroupsView').style.display = 'none';
+    $('tlDetailView').style.display = 'block';
+    $('tlDetailTitle').textContent = '载入中…';
+    $('tlDetailMsg').textContent = '';
+    $('tlDetailList').innerHTML = '';
+    api('/api/toplists/detail', 'POST', { key: key }).then(function (r) {
+      if (!tlCurrentKey || tlCurrentKey !== key) return;
+      if (!r || !r.ok) {
+        $('tlDetailTitle').textContent = '榜单读取失败';
+        $('tlDetailMsg').textContent = (r && r.error) || '';
+        return;
+      }
+      tlDetail = r;
+      var total = r.total || 0;
+      $('tlDetailTitle').textContent = (r.title || '榜单') + '（' + total + ' 首）';
+      $('tlDetailMsg').textContent = (r.items && r.items.length < total) ? ('仅显示前 ' + r.items.length + ' 首，共 ' + total + ' 首') : '';
+      renderTopListDetail(r);
+    }).catch(function (e) {
+      $('tlDetailTitle').textContent = '榜单读取失败';
+      $('tlDetailMsg').textContent = e && e.message ? e.message : String(e);
+    });
+  }
+  function renderTopListDetail(r) {
+    var items = r.items || [];
+    var html = '';
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      html += '<div class="row" data-tli="' + i + '">'
+        + '<div class="num">' + (i + 1) + '</div>'
+        + (it.artwork ? '<img class="thumb" loading="lazy" src="' + esc(it.artwork) + '" alt="">' : '<div class="thumb ph">♪</div>')
+        + '<div class="grow"><div class="t1">' + esc(it.title) + '</div><div class="t2">' + esc(it.artist) + (it.album ? ' · ' + esc(it.album) : '') + ' · ' + fmt(it.duration || 0) + '</div></div>'
+        + '<button class="mini" data-tlnext="' + i + '" title="下一首播放（先加的排前面）">下一首</button>'
+        + '</div>';
+    }
+    $('tlDetailList').innerHTML = html || '<div class="empty">这个榜单没有歌曲</div>';
+  }
+  $('tlGroups').addEventListener('click', function (e) {
+    var row = e.target;
+    while (row && row !== this && !(row.getAttribute && row.getAttribute('data-tlkey') !== null && row.className.indexOf('row') >= 0)) row = row.parentNode;
+    if (!row || row === this) return;
+    openTopListDetail(row.getAttribute('data-tlkey'));
+  });
+  $('tlBack').onclick = showTopListGroups;
+  $('btnTlRefresh').onclick = function () { loadTopLists(); };
+  $('tlDetailList').addEventListener('click', function (e) {
+    var t = e.target;
+    if (t && t.getAttribute && t.getAttribute('data-tlnext') !== null) {
+      var nIdx = parseInt(t.getAttribute('data-tlnext'), 10);
+      var nItem = tlDetail && tlDetail.items ? tlDetail.items[nIdx] : null;
+      if (nItem) act('/api/enqueueNext', { key: nItem.key }, '已加入下一首播放');
+      return;
+    }
+    var row = t;
+    while (row && row !== this && !(row.getAttribute && row.getAttribute('data-tli') !== null && row.className.indexOf('row') >= 0)) row = row.parentNode;
+    if (!row || row === this) return;
+    if (!tlDetail || !tlDetail.items) return;
+    var i = parseInt(row.getAttribute('data-tli'), 10);
+    var item = tlDetail.items[i];
+    if (!item) return;
+    var keys = [];
+    for (var k = 0; k < tlDetail.items.length; k++) keys.push(tlDetail.items[k].key);
+    act('/api/play', { key: item.key, queue: keys }, '播放：' + item.title);
+  });
+
   // ---------- 启动 ----------
+  applyTheme();
   poll();
   loadPlugins();
 })();
