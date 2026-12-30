@@ -12,6 +12,7 @@ import { RepeatMode } from '@/core/player';
 
 import { LAN_WEBUI_HTML } from './webui';
 import { lanLog } from './log';
+import { clearNasLocal, countNasLocal, setNasLocal } from './nasLocal';
 
 import type { IConfig } from '@/core/config';
 import type { IPlayer } from '@/core/player';
@@ -38,6 +39,8 @@ const TOPLIST_ITEM_LIMIT = 120;
 /** 下载到 NAS：上传接口与口令（QNAP /share/Web/crm/musicfree/upload.php） */
 const NAS_UPLOAD_URL = 'http://192.168.31.88/crm/musicfree/upload.php';
 const NAS_UPLOAD_KEY = 'mfl-8c3f5a1e9d2b';
+/** 下载作品在 NAS 上的存放目录（Web 可直接访问） */
+const NAS_SONGS_URL = 'http://192.168.31.88/crm/musicfree/songs/';
 /** 下载任务表内存上限（保留最近多少条） */
 const DOWNLOAD_JOB_LIMIT = 100;
 /** 响应附加头 */
@@ -550,6 +553,10 @@ export class Lan {
                 return this.#downloadFromBody(body);
             case 'GET /api/downloads':
                 return this.#downloadsResponse();
+            case 'GET /api/naslocals':
+                return ok({ count: countNasLocal() });
+            case 'POST /api/naslocals/clear':
+                return ok({ cleared: clearNasLocal() });
 
             // —— 歌单（MusicFree 本地歌单）——
             case 'GET /api/playlists':
@@ -1178,7 +1185,9 @@ export class Lan {
             }
             job.state = 'done';
             job.file = fileName;
-            lanLog.info('下载', `已保存到 NAS：${fileName}`);
+            // 登记「NAS 本地缓存」：以后播放这首歌直接走 NAS 文件，不再等插件解析
+            setNasLocal(item, `${NAS_SONGS_URL}${encodeURIComponent(fileName)}`, quality);
+            lanLog.info('下载', `已保存到 NAS：${fileName}（以后播放直接用 NAS 文件）`);
         } catch (e) {
             job.state = 'error';
             job.error = errorMessage(e);

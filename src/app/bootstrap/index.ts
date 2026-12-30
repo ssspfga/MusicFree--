@@ -9,6 +9,7 @@ import { download, downloadFileNameOf } from '@/core/download';
 import { floatingLyric } from '@/core/floatingLyric';
 import { history } from '@/core/history';
 import { lan, lanLog } from '@/core/lan';
+import { removeNasLocal } from '@/core/lan/nasLocal';
 import { localMusic, migrateLegacyDownloads } from '@/core/localMusic';
 import { lyric } from '@/core/lyric';
 import { mediaLibrary } from '@/core/mediaLibrary';
@@ -68,6 +69,10 @@ export async function bootstrap(): Promise<void> {
             '播放失败',
             `${error.code}｜${error.item.platform}｜${error.item.title} - ${error.item.artist}`,
         );
+        // NAS 缓存文件播不了（不在家 / 文件被删）：移除登记，下次播放回退插件解析
+        if (error.code === 'sourceUnavailable' && removeNasLocal(error.item)) {
+            lanLog.warn('播放', `NAS 缓存播放失败，已移除登记并改走插件解析：${error.item.title}`);
+        }
         // 本地曲拉不到源：文件在上次扫描后被移动 / 删除（库里还记着旧路径），或格式不支持 / 文件损坏
         const messageKey =
             error.code === 'sourceUnavailable' &&

@@ -14,6 +14,8 @@ import {
     similarSearchTitle,
 } from '@/utils/media';
 
+import { getNasLocal } from '@/core/lan/nasLocal';
+
 import {
     SourceCache,
     sourceCacheKey,
@@ -275,6 +277,23 @@ export class SourceResolver {
                     quality: local.quality ?? quality,
                 },
             };
+        }
+        // —— 局域网 NAS 离线缓存（分支版）：已下载到家里 NAS 的歌直接用 NAS 文件播，跳过插件解析 ——
+        // similarOnly（本源播错后的重发）不用 NAS 缓存，给插件/相似歌兜底留路
+        if (!opts?.similarOnly) {
+            const nas = getNasLocal(item);
+            if (nas) {
+                this.#cache.rememberStreamType(cacheKey, StreamType.Progressive);
+                return {
+                    ok: true,
+                    source: {
+                        source: { url: nas.url },
+                        streamType: StreamType.Progressive,
+                        // 缓存文件的实际音质；未知时回显请求档
+                        quality: nas.quality ?? quality,
+                    },
+                };
+            }
         }
         // 往下每条路都要花流量——缓存里那条 URL 也一样，放它照样是联网串流
         if (await this.#blockedByCellular(item)) {
