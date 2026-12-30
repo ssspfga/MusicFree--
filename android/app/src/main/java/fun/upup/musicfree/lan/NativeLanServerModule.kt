@@ -285,6 +285,104 @@ class NativeLanServerModule(reactContext: ReactApplicationContext) : NativeLanSe
         throw IOException("重定向次数过多")
     }
 
+    /** 流式下载源地址并上传到局域网 NAS：GET 源（带自定义头）→ POST 到 uploadUrl；返回 NAS 响应文本 */
+    override fun downloadToNas(sourceUrl: String, headersJson: String, uploadUrl: String, promise: Promise) {
+        Thread {
+            var srcConn: HttpURLConnection? = null
+            var dstConn: HttpURLConnection? = null
+            try {
+                val headers = parseHeaders(headersJson)
+                val opened = openWithHeaders(sourceUrl, headers)
+                srcConn = opened.first
+                val input = opened.second
+                val dst = URL(uploadUrl).openConnection() as HttpURLConnection
+                dstConn = dst
+                dst.requestMethod = "POST"
+                dst.doOutput = true
+                dst.connectTimeout = 15_000
+                dst.readTimeout = 120_000
+                dst.setChunkedStreamingMode(64 * 1024)
+                dst.setRequestProperty("Content-Type", "application/octet-stream")
+                dst.setRequestProperty("User-Agent", "MusicFree-Lan")
+                input.use { ins ->
+                    dst.outputStream.use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = ins.read(buf)
+                            if (n < 0) break
+                            out.write(buf, 0, n)
+                        }
+                        out.flush()
+                    }
+                }
+                val code = dst.responseCode
+                val stream = if (code in 200..299) dst.inputStream else dst.errorStream
+                val text = try {
+                    stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                } catch (_: Exception) {
+                    ""
+                }
+                if (code !in 200..299) {
+                    promise.reject("E_NAS_UPLOAD", "NAS 返回 HTTP $code ${text.take(200)}")
+                    return@Thread
+                }
+                promise.resolve(text)
+            } catch (e: Exception) {
+                promise.reject("E_NAS_UPLOAD", e.message ?: "下载到 NAS 失败", e)
+            } finally {
+                try {
+                    srcConn?.disconnect()
+                } catch (_: Exception) {
+                }
+                try {
+                    dstConn?.disconnect()
+                } catch (_: Exception) {
+                }
+            }
+        }.start()
+    }
+
+    /** 打开源连接（带自定义请求头），手动跟随 3xx 重定向；返回连接与响应流 */
+    private fun openWithHeaders(
+        rawUrl: String,
+        headers: Map<String, String>,
+    ): Pair<HttpURLConnection, InputStream> {
+        var current = URL(rawUrl)
+        for (hop in 0 until 5) {
+            val conn = current.openConnection() as HttpURLConnection
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 60_000
+            conn.instanceFollowRedirects = false
+            var hasUa = false
+            for ((k, v) in headers) {
+                if (k.equals("user-agent", ignoreCase = true)) hasUa = true
+                if (k.isNotEmpty()) conn.setRequestProperty(k, v)
+            }
+            if (!hasUa) conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) MusicFree-Lan")
+            val code = conn.responseCode
+            if (code == 200) {
+                val stream = conn.inputStream ?: throw IOException("empty response")
+                return conn to stream
+            }
+            if (code in 300..399) {
+                val loc = conn.getHeaderField("Location")
+                try {
+                    conn.disconnect()
+                } catch (_: Exception) {
+                }
+                if (loc.isNullOrEmpty()) throw IOException("HTTP $code 重定向缺少地址")
+                current = URL(current, loc)
+                continue
+            }
+            try {
+                conn.disconnect()
+            } catch (_: Exception) {
+            }
+            throw IOException("HTTP $code")
+        }
+        throw IOException("重定向次数过多")
+    }
+
     override fun invalidate() {
         stopServer()
         super.invalidate()

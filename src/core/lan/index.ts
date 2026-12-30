@@ -35,6 +35,11 @@ const IMPORT_TIMEOUT_MS = 15_000;
 const TOPLIST_TIMEOUT_MS = 12_000;
 /** 一次榜单列表请求里每个插件最多回传多少个榜单（防爆） */
 const TOPLIST_ITEM_LIMIT = 120;
+/** 下载到 NAS：上传接口与口令（QNAP /share/Web/crm/musicfree/upload.php） */
+const NAS_UPLOAD_URL = 'http://192.168.31.88/crm/musicfree/upload.php';
+const NAS_UPLOAD_KEY = 'mfl-8c3f5a1e9d2b';
+/** 下载任务表内存上限（保留最近多少条） */
+const DOWNLOAD_JOB_LIMIT = 100;
 /** 响应附加头 */
 const JSON_HEADERS = { 'Cache-Control': 'no-store' };
 
@@ -168,6 +173,35 @@ function slimTopOf(item: PlaylistItemBase): SlimTopItem {
     };
 }
 
+/** 下载到 NAS 的任务（内存态，不持久化） */
+interface LanDownloadJob {
+    id: number;
+    key: string;
+    title: string;
+    artist: string;
+    state: 'pending' | 'running' | 'done' | 'error';
+    error: string;
+    file: string;
+}
+
+const AUDIO_EXT_RE = /\.(mp3|flac|m4a|aac|ogg|opus|wav|ape|wma)(?:$|[?#&])/i;
+
+/** 生成保存到 NAS 的文件名：歌手 - 歌名.扩展名（扩展名取自音源地址，缺省 mp3） */
+function buildSongFileName(item: MusicItem, url: string): string {
+    let ext = 'mp3';
+    const match = AUDIO_EXT_RE.exec(url);
+    if (match && match[1]) {
+        ext = match[1].toLowerCase();
+    }
+    const base = `${typeof item.artist === 'string' ? item.artist : ''} - ${
+        typeof item.title === 'string' ? item.title : ''
+    }`
+        .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
+        .replace(/\s+/g, ' ')
+        .trim();
+    return `${(base || 'music').slice(0, 120)}.${ext}`;
+}
+
 export class Lan {
     readonly #player: IPlayer;
     readonly #pluginManager: IPluginManager;
@@ -187,6 +221,10 @@ export class Lan {
     readonly #topItems = new Map<string, PlaylistItemBase>();
     /** 「下一首播放」队列（FIFO）：经局域网加入的待插播曲目 key，先加的先播 */
     #nextFifo: string[] = [];
+    /** 下载到 NAS 的任务表（内存；不持久化）：最近 DOWNLOAD_JOB_LIMIT 条 */
+    readonly #downloads: LanDownloadJob[] = [];
+    #dlSeq = 0;
+    #dlWorkerRunning = false;
     readonly #listeners = new Set<() => void>();
     /** 串行化 start / stop / 配置变更，避免并发重启打架 */
     #chain: Promise<void> = Promise.resolve();
@@ -506,6 +544,12 @@ export class Lan {
                 return this.#topListsResponse();
             case 'POST /api/toplists/detail':
                 return this.#topListDetailFromBody(body);
+
+            // —— 下载到 NAS（歌曲文件存到局域网威联通 NAS 的 crm/musicfree/songs）——
+            case 'POST /api/download':
+                return this.#downloadFromBody(body);
+            case 'GET /api/downloads':
+                return this.#downloadsResponse();
 
             // —— 歌单（MusicFree 本地歌单）——
             case 'GET /api/playlists':
@@ -1006,6 +1050,139 @@ export class Lan {
             });
         } catch (e) {
             return fail(400, `榜单详情读取失败：${errorMessage(e)}`);
+        }
+    }
+
+    // —— 下载到 NAS ——
+
+    async #downloadFromBody(body: Record<string, unknown>): Promise<LanHttpResponse> {
+        const keys = Array.isArray(body.keys)
+            ? body.keys
+            : typeof body.key === 'string'
+              ? [body.key]
+              : [];
+        const items = keys
+            .map(k => this.#itemOfKey(k))
+            .filter((v): v is MusicItem => v !== undefined);
+        if (items.length === 0) {
+            return fail(404, '曲目已过期，请重新搜索');
+        }
+        const ids: number[] = [];
+        for (const item of items) {
+            this.#dlSeq += 1;
+            const job: LanDownloadJob = {
+                id: this.#dlSeq,
+                key: mediaKey(item),
+                title: typeof item.title === 'string' ? item.title : '',
+                artist: typeof item.artist === 'string' ? item.artist : '',
+                state: 'pending',
+                error: '',
+                file: '',
+            };
+            this.#downloads.push(job);
+            ids.push(job.id);
+        }
+        while (this.#downloads.length > DOWNLOAD_JOB_LIMIT) {
+            this.#downloads.shift();
+        }
+        this.#pumpDownloads();
+        lanLog.info('下载', `加入下载队列 ${items.length} 首（存到 NAS crm/musicfree/songs）`);
+        return ok({ ids, started: ids.length });
+    }
+
+    #downloadsResponse(): LanHttpResponse {
+        const jobs = this.#downloads.slice(-50).map(j => ({
+            id: j.id,
+            title: j.title,
+            artist: j.artist,
+            state: j.state,
+            error: j.error,
+            file: j.file,
+        }));
+        const active = this.#downloads.some(j => j.state === 'pending' || j.state === 'running');
+        return ok({ active, jobs });
+    }
+
+    /** 顺序消费待下载任务（一次一首，避免占满带宽） */
+    #pumpDownloads(): void {
+        if (this.#dlWorkerRunning) {
+            return;
+        }
+        const next = this.#downloads.find(j => j.state === 'pending');
+        if (!next) {
+            return;
+        }
+        this.#dlWorkerRunning = true;
+        this.#runDownload(next)
+            .catch(() => undefined)
+            .finally(() => {
+                this.#dlWorkerRunning = false;
+                this.#pumpDownloads();
+            });
+    }
+
+    async #runDownload(job: LanDownloadJob): Promise<void> {
+        job.state = 'running';
+        const item = this.#itemOfKey(job.key);
+        if (!item) {
+            job.state = 'error';
+            job.error = '曲目已过期';
+            return;
+        }
+        try {
+            const plugin = this.#pluginManager.pickSourcePlugin(item);
+            if (!plugin) {
+                throw new Error('找不到可用的音源插件');
+            }
+            const quality = this.#player.getPreferredQuality();
+            const source = await withTimeout(
+                plugin.methods.getMediaSource(item, quality),
+                20_000,
+            );
+            const sourceUrl = source?.url;
+            if (!sourceUrl) {
+                throw new Error('插件没有返回音源地址');
+            }
+            const headers: Record<string, string> = {};
+            if (source.headers && typeof source.headers === 'object') {
+                for (const [k, v] of Object.entries(source.headers)) {
+                    if (typeof v === 'string' && k) {
+                        headers[k] = v;
+                    }
+                }
+            }
+            if (typeof source.userAgent === 'string' && source.userAgent) {
+                headers['User-Agent'] = source.userAgent;
+            }
+            const fileName = buildSongFileName(item, sourceUrl);
+            const uploadUrl =
+                `${NAS_UPLOAD_URL}?key=${encodeURIComponent(NAS_UPLOAD_KEY)}` +
+                `&name=${encodeURIComponent(fileName)}`;
+            const text = await lanServer.downloadToNas(
+                sourceUrl,
+                JSON.stringify(headers),
+                uploadUrl,
+            );
+            let parsed: unknown = null;
+            try {
+                parsed = JSON.parse(text);
+            } catch {
+                parsed = null;
+            }
+            const okFlag =
+                parsed !== null &&
+                typeof parsed === 'object' &&
+                (parsed as { ok?: unknown }).ok === true;
+            if (!okFlag) {
+                throw new Error(`NAS 返回异常：${text.slice(0, 120)}`);
+            }
+            job.state = 'done';
+            job.file = fileName;
+            lanLog.info('下载', `已保存到 NAS：${fileName}`);
+        } catch (e) {
+            job.state = 'error';
+            job.error = errorMessage(e);
+            lanLog.error('下载', `「${job.title}」失败：${job.error}`);
         }
     }
 

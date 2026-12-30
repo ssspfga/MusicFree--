@@ -76,6 +76,8 @@ input[type=text],input[type=search]{flex:1;cursor:text}
 .backbtn{height:36px;padding:0 12px;font-size:13px;border-radius:10px}
 .pltitle{font-size:16px;font-weight:600;margin:6px 2px 2px}
 .plactions{display:flex;gap:8px;flex-wrap:wrap;margin:6px 2px 6px}
+.chk{width:22px;height:22px;flex:0 0 22px;border-radius:6px;border:1px solid #3a4760;background:#1e2634;color:#fff;font-size:13px;display:flex;align-items:center;justify-content:center}
+.chk.on{background:#2b6be6;border-color:#2b6be6}
 .modal{position:fixed;inset:0;background:rgba(0,0,0,.55);display:none;align-items:flex-end;justify-content:center;z-index:8}
 .modal.show{display:flex}
 .sheet{background:#161b24;border:1px solid #222b3a;border-radius:16px 16px 0 0;width:100%;max-width:760px;max-height:72vh;overflow:auto;padding:14px 14px 22px}
@@ -124,6 +126,8 @@ body.light .mini{background:#eef2f8;border-color:#d5dce8;color:#33415a}
 body.light .mini:active{background:#e2e8f2}
 body.light .mini.danger{color:#c0392b;border-color:#efc2bb}
 body.light .chev{color:#8794a8}
+body.light .chk{background:#fff;border-color:#c9d2e0;color:#1b2433}
+body.light .chk.on{background:#2b6be6;border-color:#2b6be6;color:#fff}
 body.light .modal{background:rgba(20,30,50,.35)}
 body.light .sheet{background:#fff;border-color:#e0e6ef}
 body.light .empty{color:#8794a8}
@@ -238,10 +242,20 @@ body.light .toast{background:#243049;color:#fff}
       </div>
       <div id="plDetailTitle" class="pltitle"></div>
       <div id="plDetailActions" class="plactions">
+        <button id="plPlayAll" class="mini">▶ 播放全部</button>
+        <button id="plMulti" class="mini">多选下载</button>
         <button id="plRename" class="mini">歌单改名</button>
         <button id="plDesc" class="mini">改简介</button>
         <button id="plDelete" class="mini danger">删除歌单</button>
       </div>
+      <div id="plSelBar" class="plactions" style="display:none">
+        <span id="plSelInfo" class="msg"></span>
+        <button id="plDlSel" class="mini">下载所选</button>
+        <button id="plSelAll" class="mini">全选</button>
+        <button id="plSelNone" class="mini">取消选择</button>
+        <button id="plMultiExit" class="mini">退出多选</button>
+      </div>
+      <div id="plDlMsg" class="msg"></div>
       <div id="plDetailMsg" class="msg"></div>
       <div id="plDetailList" class="list"></div>
     </div>
@@ -329,6 +343,10 @@ body.light .toast{background:#243049;color:#fff}
   var plDetail = null;
   var tlCurrentKey = '';
   var tlDetail = null;
+  var plMultiMode = false;
+  var plSelected = {};
+  var dlWatchIds = [];
+  var dlTimer = null;
   var rates = [1, 1.25, 1.5, 2, 0.75];
   var toastTimer = null;
 
@@ -529,6 +547,7 @@ body.light .toast{background:#243049;color:#fff}
           + '<div class="grow"><div class="t1">' + esc(it.title) + '</div><div class="t2">' + esc(it.artist) + (it.album ? ' · ' + esc(it.album) : '') + ' · ' + fmt(it.duration || 0) + '</div></div>'
           + '<button class="mini" data-addpl="' + g + ':' + i + '" title="加入歌单">歌单</button>'
           + '<button class="mini" data-next="' + g + ':' + i + '" title="下一首播放（先加的排前面）">下一首</button>'
+          + '<button class="mini" data-dl="' + g + ':' + i + '" title="下载到 NAS">下载</button>'
           + '</div>';
       }
     }
@@ -550,6 +569,13 @@ body.light .toast{background:#243049;color:#fff}
       var gi = parseInt(pair[0], 10), ii = parseInt(pair[1], 10);
       var item = searchGroups[gi] && searchGroups[gi].items[ii];
       if (item) act('/api/enqueueNext', { key: item.key }, '已加入下一首播放');
+      return;
+    }
+    if (t && t.getAttribute && t.getAttribute('data-dl') !== null) {
+      var dp = t.getAttribute('data-dl').split(':');
+      var dg = parseInt(dp[0], 10), di = parseInt(dp[1], 10);
+      var ditem = searchGroups[dg] && searchGroups[dg].items[di];
+      if (ditem) startDownload([ditem.key]);
       return;
     }
     var row = t;
@@ -706,6 +732,7 @@ body.light .toast{background:#243049;color:#fff}
   function openPlaylistDetail(id) {
     plCurrentId = id;
     plDetail = null;
+    if (plMultiMode) setPlMulti(false);
     $('plListView').style.display = 'none';
     $('plDetailView').style.display = 'block';
     $('plDetailTitle').textContent = '载入中…';
@@ -739,15 +766,27 @@ body.light .toast{background:#243049;color:#fff}
     var html = '';
     for (var i = 0; i < items.length; i++) {
       var it = items[i];
-      html += '<div class="row" data-pi="' + i + '">'
-        + '<div class="num">' + (i + 1) + '</div>'
+      var head = '<div class="row" data-pi="' + i + '">';
+      if (plMultiMode) {
+        head += '<div class="chk' + (plSelected[i] ? ' on' : '') + '">' + (plSelected[i] ? '✓' : '') + '</div>';
+      } else {
+        head += '<div class="num">' + (i + 1) + '</div>';
+      }
+      var tail = plMultiMode
+        ? ''
+        : '<button class="mini" data-pldl="' + i + '" title="下载到 NAS">下载</button>'
+          + '<button class="mini" data-plnext="' + i + '" title="下一首播放（先加的排前面）">下一首</button>'
+          + '<button class="mini danger" data-plrm="' + i + '" title="移出歌单">✕</button>';
+      html += head
         + (it.artwork ? '<img class="thumb" loading="lazy" src="' + esc(it.artwork) + '" alt="">' : '<div class="thumb ph">♪</div>')
         + '<div class="grow"><div class="t1">' + esc(it.title) + '</div><div class="t2">' + esc(it.artist) + (it.album ? ' · ' + esc(it.album) : '') + ' · ' + fmt(it.duration || 0) + '</div></div>'
-        + '<button class="mini" data-plnext="' + i + '" title="下一首播放（先加的排前面）">下一首</button>'
-        + '<button class="mini danger" data-plrm="' + i + '" title="移出歌单">✕</button>'
+        + tail
         + '</div>';
     }
     $('plDetailList').innerHTML = html || '<div class="empty">这个歌单还没有歌</div>';
+    var selCount = 0;
+    for (var sk in plSelected) { if (plSelected[sk]) selCount++; }
+    $('plSelInfo').textContent = '已选 ' + selCount + ' 首';
   }
   $('plList').addEventListener('click', function (e) {
     var row = e.target;
@@ -798,6 +837,12 @@ body.light .toast{background:#243049;color:#fff}
   };
   $('plDetailList').addEventListener('click', function (e) {
     var t = e.target;
+    if (t && t.getAttribute && t.getAttribute('data-pldl') !== null) {
+      var dIdx = parseInt(t.getAttribute('data-pldl'), 10);
+      var dItem = plDetail && plDetail.items ? plDetail.items[dIdx] : null;
+      if (dItem) startDownload([dItem.key]);
+      return;
+    }
     if (t && t.getAttribute && t.getAttribute('data-plnext') !== null) {
       var nIdx = parseInt(t.getAttribute('data-plnext'), 10);
       var nItem = plDetail && plDetail.items ? plDetail.items[nIdx] : null;
@@ -822,6 +867,11 @@ body.light .toast{background:#243049;color:#fff}
     var i = parseInt(row.getAttribute('data-pi'), 10);
     var item = plDetail.items[i];
     if (!item) return;
+    if (plMultiMode) {
+      plSelected[i] = !plSelected[i];
+      renderPlaylistDetail(plDetail);
+      return;
+    }
     var keys = [];
     for (var k = 0; k < plDetail.items.length; k++) keys.push(plDetail.items[k].key);
     act('/api/play', { key: item.key, queue: keys }, '播放：' + item.title);
@@ -1023,6 +1073,89 @@ body.light .toast{background:#243049;color:#fff}
   };
   setInterval(function () { if (currentTab === 'logs' && !document.hidden) loadLogs(); }, 2000);
 
+  // ---------- 播放全部 / 多选下载 / 下载到 NAS ----------
+  function startDownload(keys) {
+    if (!keys || !keys.length) return;
+    api('/api/download', 'POST', { keys: keys }).then(function (r) {
+      if (!r || !r.ok) { toast('下载失败：' + ((r && r.error) || '未知错误')); return; }
+      toast('已加入下载队列（' + r.started + ' 首），保存到 NAS');
+      dlWatchIds = r.ids || [];
+      startDlWatch();
+    }).catch(function (e) { toast('下载失败：' + (e && e.message ? e.message : e)); });
+  }
+  function startDlWatch() {
+    if (dlTimer) return;
+    $('plDlMsg').textContent = '下载任务进行中…';
+    dlTimer = setInterval(checkDownloads, 1500);
+    checkDownloads();
+  }
+  function checkDownloads() {
+    api('/api/downloads').then(function (r) {
+      if (!r || !r.ok) return;
+      var jobs = r.jobs || [];
+      var mine = [];
+      for (var i = 0; i < jobs.length; i++) {
+        for (var j = 0; j < dlWatchIds.length; j++) {
+          if (jobs[i].id === dlWatchIds[j]) { mine.push(jobs[i]); break; }
+        }
+      }
+      var pending = 0, running = null, done = 0, errors = [];
+      for (var k = 0; k < mine.length; k++) {
+        var jb = mine[k];
+        if (jb.state === 'pending') pending++;
+        else if (jb.state === 'running') running = jb;
+        else if (jb.state === 'done') done++;
+        else if (jb.state === 'error') errors.push((jb.title || '') + '（' + (jb.error || '') + '）');
+      }
+      var msg = '下载到 NAS：完成 ' + done + ' / ' + dlWatchIds.length;
+      if (running) msg += ' · 正在下载：' + (running.title || '');
+      if (pending) msg += ' · 排队 ' + pending + ' 首';
+      if (errors.length) msg += ' · 失败 ' + errors.length + ' 首：' + errors.slice(-2).join('；');
+      $('plDlMsg').textContent = msg;
+      var finished = !running && !pending && (mine.length >= dlWatchIds.length || !r.active);
+      if (finished) {
+        clearInterval(dlTimer);
+        dlTimer = null;
+        dlWatchIds = [];
+        if (done || errors.length) toast('下载结束：成功 ' + done + ' 首' + (errors.length ? '，失败 ' + errors.length + ' 首' : ''));
+      }
+    }).catch(function () {});
+  }
+  $('plPlayAll').onclick = function () {
+    if (!plDetail || !plDetail.items || !plDetail.items.length) { toast('歌单里还没有歌'); return; }
+    var first = plDetail.items[0];
+    var keys = [];
+    for (var i = 0; i < plDetail.items.length; i++) keys.push(plDetail.items[i].key);
+    act('/api/play', { key: first.key, queue: keys }, '播放全部：' + ((plDetail.playlist && plDetail.playlist.title) || ''));
+  };
+  function setPlMulti(on) {
+    plMultiMode = !!on;
+    plSelected = {};
+    $('plMulti').textContent = plMultiMode ? '退出多选' : '多选下载';
+    $('plSelBar').style.display = plMultiMode ? 'flex' : 'none';
+    $('plDetailActions').style.display = plMultiMode ? 'none' : 'flex';
+    if (plDetail) renderPlaylistDetail(plDetail);
+  }
+  $('plMulti').onclick = function () { setPlMulti(!plMultiMode); };
+  $('plMultiExit').onclick = function () { setPlMulti(false); };
+  $('plSelAll').onclick = function () {
+    if (!plDetail || !plDetail.items) return;
+    for (var i = 0; i < plDetail.items.length; i++) plSelected[i] = true;
+    renderPlaylistDetail(plDetail);
+  };
+  $('plSelNone').onclick = function () {
+    plSelected = {};
+    if (plDetail) renderPlaylistDetail(plDetail);
+  };
+  $('plDlSel').onclick = function () {
+    if (!plDetail || !plDetail.items) return;
+    var keys = [];
+    for (var i = 0; i < plDetail.items.length; i++) { if (plSelected[i]) keys.push(plDetail.items[i].key); }
+    if (!keys.length) { toast('先勾选要下载的歌曲'); return; }
+    startDownload(keys);
+    setPlMulti(false);
+  };
+
   // ---------- 主题（深色 / 白底）----------
   function applyTheme() {
     var light = false;
@@ -1111,6 +1244,7 @@ body.light .toast{background:#243049;color:#fff}
         + '<div class="num">' + (i + 1) + '</div>'
         + (it.artwork ? '<img class="thumb" loading="lazy" src="' + esc(it.artwork) + '" alt="">' : '<div class="thumb ph">♪</div>')
         + '<div class="grow"><div class="t1">' + esc(it.title) + '</div><div class="t2">' + esc(it.artist) + (it.album ? ' · ' + esc(it.album) : '') + ' · ' + fmt(it.duration || 0) + '</div></div>'
+        + '<button class="mini" data-tldl="' + i + '" title="下载到 NAS">下载</button>'
         + '<button class="mini" data-tlnext="' + i + '" title="下一首播放（先加的排前面）">下一首</button>'
         + '</div>';
     }
@@ -1126,6 +1260,12 @@ body.light .toast{background:#243049;color:#fff}
   $('btnTlRefresh').onclick = function () { loadTopLists(); };
   $('tlDetailList').addEventListener('click', function (e) {
     var t = e.target;
+    if (t && t.getAttribute && t.getAttribute('data-tldl') !== null) {
+      var dIdx = parseInt(t.getAttribute('data-tldl'), 10);
+      var dItem = tlDetail && tlDetail.items ? tlDetail.items[dIdx] : null;
+      if (dItem) startDownload([dItem.key]);
+      return;
+    }
     if (t && t.getAttribute && t.getAttribute('data-tlnext') !== null) {
       var nIdx = parseInt(t.getAttribute('data-tlnext'), 10);
       var nItem = tlDetail && tlDetail.items ? tlDetail.items[nIdx] : null;

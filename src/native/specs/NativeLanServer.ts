@@ -57,6 +57,12 @@ export interface Spec extends TurboModule {
     canInstallApk(): Promise<boolean>;
     /** 用系统安装器安装指定路径 APK（同签名 → 覆盖安装）；未授权时拒绝 E_NEED_PERMISSION 并打开授权页 */
     installApk(path: string): Promise<void>;
+    /**
+     * 流式下载源地址并上传到局域网 NAS（原生 HttpURLConnection：GET 源 → POST 到 uploadUrl）
+     * headersJson：源请求头（User-Agent / Referer / Cookie 等，可为 '{}'）；uploadUrl 已含文件名与口令参数
+     * 返回 NAS 响应文本（JSON）；源拉不到 / 上传失败拒 E_NAS_UPLOAD
+     */
+    downloadToNas(sourceUrl: string, headersJson: string, uploadUrl: string): Promise<string>;
     /** 收到请求；JS 必须在超时（原生 20 秒）前 respond */
     readonly onRequest: CodegenTypes.EventEmitter<LanHttpRequestEvent>;
 }

@@ -116,6 +116,11 @@ export const lanServer = {
         supported
             ? requireNative().installApk(path)
             : Promise.reject(new Error('unsupported')),
+    /** 流式下载源地址并上传到局域网 NAS；返回 NAS 响应文本 */
+    downloadToNas: (sourceUrl: string, headersJson: string, uploadUrl: string): Promise<string> =>
+        supported
+            ? requireNative().downloadToNas(sourceUrl, headersJson, uploadUrl)
+            : Promise.reject(new Error('unsupported')),
     onRequest: (cb: (request: LanHttpRequest) => void): Unsubscribe => {
         if (!supported) {
             return () => {};
