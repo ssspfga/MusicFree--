@@ -290,21 +290,46 @@ class NativeLanServerModule(reactContext: ReactApplicationContext) : NativeLanSe
         Thread {
             var srcConn: HttpURLConnection? = null
             var dstConn: HttpURLConnection? = null
+            val tmp = File(reactApplicationContext.cacheDir, "lan_upload.tmp")
             try {
                 val headers = parseHeaders(headersJson)
                 val opened = openWithHeaders(sourceUrl, headers)
                 srcConn = opened.first
                 val input = opened.second
+                // QNAP 的 Apache 对 chunked POST 直接回 411 Length Required（php://input 拿不到），
+                // 所以先把源文件落到临时文件拿到确切字节数，再用固定 Content-Length 上传
+                if (tmp.exists()) tmp.delete()
+                var total = 0L
+                try {
+                    input.use { ins ->
+                        tmp.outputStream().use { out ->
+                            val buf = ByteArray(64 * 1024)
+                            while (true) {
+                                val n = ins.read(buf)
+                                if (n < 0) break
+                                out.write(buf, 0, n)
+                                total += n
+                            }
+                        }
+                    }
+                } finally {
+                    try {
+                        srcConn?.disconnect()
+                    } catch (_: Exception) {
+                    }
+                    srcConn = null
+                }
+                if (total <= 0L) throw IOException("源文件为空")
                 val dst = URL(uploadUrl).openConnection() as HttpURLConnection
                 dstConn = dst
                 dst.requestMethod = "POST"
                 dst.doOutput = true
                 dst.connectTimeout = 15_000
                 dst.readTimeout = 120_000
-                dst.setChunkedStreamingMode(64 * 1024)
+                dst.setFixedLengthStreamingMode(total)
                 dst.setRequestProperty("Content-Type", "application/octet-stream")
                 dst.setRequestProperty("User-Agent", "MusicFree-Lan")
-                input.use { ins ->
+                tmp.inputStream().use { ins ->
                     dst.outputStream.use { out ->
                         val buf = ByteArray(64 * 1024)
                         while (true) {
@@ -336,6 +361,10 @@ class NativeLanServerModule(reactContext: ReactApplicationContext) : NativeLanSe
                 }
                 try {
                     dstConn?.disconnect()
+                } catch (_: Exception) {
+                }
+                try {
+                    tmp.delete()
                 } catch (_: Exception) {
                 }
             }

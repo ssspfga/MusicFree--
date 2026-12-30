@@ -211,6 +211,9 @@ body.light .toast{background:#243049;color:#fff}
         <button id="tlBack" class="mini backbtn">← 返回榜单列表</button>
       </div>
       <div id="tlDetailTitle" class="pltitle"></div>
+      <div class="plactions">
+        <button id="tlPlayAll" class="mini">▶ 播放全部</button>
+      </div>
       <div id="tlDetailMsg" class="msg"></div>
       <div id="tlDetailList" class="list"></div>
     </div>
@@ -1258,6 +1261,13 @@ body.light .toast{background:#243049;color:#fff}
   });
   $('tlBack').onclick = showTopListGroups;
   $('btnTlRefresh').onclick = function () { loadTopLists(); };
+  $('tlPlayAll').onclick = function () {
+    if (!tlDetail || !tlDetail.items || !tlDetail.items.length) { toast('榜单里还没有歌曲'); return; }
+    var first = tlDetail.items[0];
+    var keys = [];
+    for (var i = 0; i < tlDetail.items.length; i++) keys.push(tlDetail.items[i].key);
+    act('/api/play', { key: first.key, queue: keys }, '播放全部：' + (tlDetail.title || '榜单'));
+  };
   $('tlDetailList').addEventListener('click', function (e) {
     var t = e.target;
     if (t && t.getAttribute && t.getAttribute('data-tldl') !== null) {
